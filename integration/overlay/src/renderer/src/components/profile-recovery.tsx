@@ -84,8 +84,9 @@ export function ProfileRecoveryPanel({ gameId, disabled, onRestored }: { gameId?
   const selection = snapshot?.selection;
   const queued = selection && jobs.some(job => job.gameId === selection.gameId && active(job));
   const targetProfiles = selection?.targetProfiles ?? [];
+  const sourceFolders = selection?.sourceFolders ?? [];
   const missingTargets = selection?.roots.some(root => !root.target) ?? false;
-  const collapseLocations = !missingTargets && (selection?.roots.length ?? 0) > 12;
+  const collapseLocations = (!missingTargets || sourceFolders.length > 0) && (selection?.roots.length ?? 0) > 12;
 
   const locations = selection && !queued && !targetProfiles.length && selection.roots.map((root, index) => <div key={root.id}>
     <p>Lokasi {index + 1} · {root.kind === "file" ? "File" : "Folder"} · {root.files} file</p>
@@ -156,10 +157,14 @@ export function ProfileRecoveryPanel({ gameId, disabled, onRestored }: { gameId?
           <button disabled={blocked} aria-label={`Pulihkan di sini, profil ${profile.name}`} onClick={() => void command("restore", { token: selection.token, targetProfile: profile.token })}>Pulihkan di sini</button>
         </li>)}</ul> : <>
         {missingTargets ? <p>{selection.hasSaveLocations
-          ? "Folder save sudah ditemukan. Pilih tujuan untuk lokasi backup yang belum dapat dicocokkan."
+          ? "Folder save sudah ditemukan. Tentukan tujuan yang masih kosong."
           : <>Lokasi save belum ditemukan. Buka {selection.targetTitle}, buat save, lalu tutup game, atau pilih tujuan secara manual.</>}</p>
           : <p>Periksa tujuan di bawah, lalu konfirmasi pemulihan.</p>}
         {missingTargets && !selection.hasSaveLocations && <button disabled={blocked} onClick={() => void command("defer", { token: selection.token })}>Pulihkan setelah game ditutup</button>}
+        {!!sourceFolders.length && <ul className="personal-backup__versions">{sourceFolders.map(folder => <li key={folder.token}>
+          <div><strong>{folder.files} file dari satu folder backup</strong><p>{folder.folder}</p>{folder.targetFolder && <p>Tujuan: {folder.targetFolder}</p>}</div>
+          <button disabled={blocked} onClick={() => void command("map-folder", { token: selection.token, folderToken: folder.token })}>{folder.targetFolder ? "Ubah" : "Pilih"} folder untuk {folder.files} file</button>
+        </li>)}</ul>}
         {collapseLocations ? <details key={selection.token}>
           <summary>Lihat {selection.roots.length} lokasi save</summary>
           {locations}

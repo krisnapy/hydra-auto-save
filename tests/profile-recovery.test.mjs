@@ -274,6 +274,48 @@ test('local recovery uses the detected save folder for old autosaves and skips a
   assert.ok(ambiguous.roots.every(root => !root.target));
 });
 
+test('one folder choice maps 79 old autosaves, preserves their names and leaves unrelated save locations alone', async t => {
+  const f = await fixture(t);
+  const oldFolder = path.join(f.dir, 'old-user', 'OneDrive', 'Dokumen', 'The Witcher 3', 'gamesaves');
+  await fs.mkdir(oldFolder, { recursive: true });
+  const names = Array.from({ length: 79 }, (_, index) => `AutoSave_${index}.sav`);
+  const oldFiles = names.map(name => path.join(oldFolder, name));
+  const settings = path.join(path.dirname(oldFolder), 'user.settings');
+  await Promise.all([...oldFiles, settings].map(file => fs.writeFile(file, path.basename(file))));
+  const roots = await makeRoots([...oldFiles, settings].map(file => ({ path: file })));
+  const version = await f.old.backup('steam:1', roots);
+  await fs.writeFile(path.join(f.old.directory('steam:1'), '_INFO GAME.txt'), [...oldFiles, settings].map(file => `- ${file}`).join('\n'));
+  await fs.rm(oldFolder, { recursive: true });
+
+  const otherSave = path.join(f.target, 'NewGame.sav');
+  await fs.writeFile(otherSave, 'current save');
+  await f.c.manual('steam:1', [{ path: otherSave }]);
+  const listed = await f.recovery.listLocal(f.destination);
+  const source = listed.sources.find(item => item.createdAt === version.createdAt);
+  const { selection } = await f.recovery.select(source.token);
+  const [group] = selection.sourceFolders;
+  assert.equal(selection.sourceFolders.length, 1);
+  assert.equal(group.files, 79);
+  assert.equal(group.targetFolder, '');
+  const settingsRoot = selection.roots.find(root => root.originalPath === settings);
+  assert.ok(settingsRoot);
+  const firstSave = path.join(f.target, names[0]);
+  await f.recovery.map(selection.token, settingsRoot.id, firstSave);
+  await assert.rejects(f.recovery.mapFolder(selection.token, group.token, f.target));
+  assert.equal(f.recovery.snapshot().selection.roots.filter(root => root.target).length, 1);
+  const newSettings = path.join(path.dirname(f.target), 'user.settings');
+  await f.recovery.map(selection.token, settingsRoot.id, newSettings);
+  await assert.rejects(f.recovery.mapFolder(selection.token, group.token, f.old.directory('steam:1')), /backup sumber/);
+  const mapped = await f.recovery.mapFolder(selection.token, group.token, f.target);
+  assert.equal(mapped.selection.sourceFolders[0].targetFolder, f.target);
+  assert.equal(mapped.selection.roots.find(root => root.id === settingsRoot.id).target, newSettings);
+  assert.deepEqual(await fs.readdir(f.target), ['NewGame.sav']);
+  const targets = await f.recovery.targets(selection.token);
+  await f.recovery.import(selection.token, JSON.stringify(targets), false, { restore: true });
+  for (const name of names) assert.equal(await fs.readFile(path.join(f.target, name), 'utf8'), name);
+  assert.equal(await fs.readFile(otherSave, 'utf8'), 'current save');
+});
+
 test('old profile recovery identifies missing or invalid save locations', async t => {
   const f = await fixture(t);
   const backup = await unpackBundle(await packVersion(f.old, 'steam:1', f.manifest.id));

@@ -61,6 +61,19 @@ const invoke = async (request: Record<string, unknown>) => {
     if (request.command === "select" && new URLSearchParams(location.search).has("target-profiles")) {
       profileState.selection!.targetProfiles = ["200", "300"].map(name => ({ name, token: `target-${name}`, folder: `${folder}\\${name}` }));
     }
+    if (request.command === "select" && new URLSearchParams(location.search).has("bulk-restore")) {
+      const selection = profileState.selection!;
+      const oldFolder = "C:\\Users\\OldPlayer\\OneDrive\\Dokumen\\The Witcher 3\\gamesaves";
+      selection.sourceFolders = [{ token: "gamesaves", folder: oldFolder, files: 79, targetFolder: "" }];
+      selection.roots = Array.from({ length: 79 }, (_, index) => ({
+        id: `slot-${index}`, kind: "file", files: 1, samples: ["."], originalPath: `${oldFolder}\\slot-${index}.sav`, target: "",
+      }));
+    }
+    if (request.command === "map-folder" && request.folderToken === "gamesaves") {
+      const selection = profileState.selection!;
+      selection.sourceFolders![0].targetFolder = folder;
+      for (const root of selection.roots) root.target = `${folder}\\${root.id}.sav`;
+    }
     if (request.command === "map") profileState.selection!.roots.find(r => r.id === request.rootId)!.target = request.rootId === "old-folder" ? "C:\\Users\\NewPlayer\\Saved Games\\Game Contoh" : "C:\\Users\\NewPlayer\\AppData\\Roaming\\Game Contoh\\profile.sav";
     if (request.command === "restore" && window.confirm("Simulasi pemulihan profil lama. Tidak ada file asli yang diganti.")) {
       current.versions = [version("old-profile-imported"), version("safety", true)];

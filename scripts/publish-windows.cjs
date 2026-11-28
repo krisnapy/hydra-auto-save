@@ -47,7 +47,7 @@ module.exports = async ({ github, context, core }) => {
       `## Perubahan ${version}`,
       '- Pemulihan profil lama melewati entri yang tidak berisi file karena lokasinya absen pada versi backup.',
       '- Jika satu folder save cocok, Hydra dapat memulihkan autosave lama meski nama file save saat ini berbeda, seperti pada The Witcher 3.',
-      '- Jika folder save ada tetapi tujuan masih ambigu, panel meminta pemilihan tujuan.',
+      '- Jika tujuan masih ambigu, pilih satu folder tujuan untuk semua file dari folder sumber yang sama. Hydra memakai nama file asli.',
       '- Pemulihan profil lama dapat diantrekan saat game belum membuat folder save. Buka game, buat save pertama, lalu tutup game.',
       '- Hydra memakai satu profil tujuan yang cocok secara otomatis. Jika ada beberapa profil, pilih **Pulihkan di sini** di samping profil yang sesuai.',
       '- Pantau status atau batalkan pemulihan sebelum tahap penggantian file. Antrean tetap aktif saat Hydra berada di tray.',

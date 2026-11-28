@@ -29,7 +29,7 @@ registerEvent("personalBackup", async (event, request: unknown) => {
       return queue.snapshot(gameId);
     }
     const recovery = await getProfileRecovery(gameId);
-    if (gameId && ["map", "restore", "defer"].includes(String(input.command)) && recovery.snapshot().selection?.gameId !== gameId) throw new Error("Game tujuan berubah. Pilih ulang backup lama.");
+    if (gameId && ["map", "map-folder", "restore", "defer"].includes(String(input.command)) && recovery.snapshot().selection?.gameId !== gameId) throw new Error("Game tujuan berubah. Pilih ulang backup lama.");
     const confirmRestore = async (token: string) => {
       const targets = await recovery.targets(token);
       const selected = recovery.snapshot().selection!;
@@ -73,6 +73,19 @@ registerEvent("personalBackup", async (event, request: unknown) => {
           if (!result.canceled) target = result.filePaths[0];
         }
         if (target) return recovery.map(token, rootId, target);
+        return recovery.snapshot();
+      }
+      case "map-folder": {
+        const token = string(input.token), folderToken = string(input.folderToken);
+        const selected = recovery.snapshot().selection;
+        const folder = selected?.token === token ? selected.sourceFolders?.find(group => group.token === folderToken) : undefined;
+        if (!folder) throw new Error("Pilih ulang folder dari backup lama.");
+        const result = await dialog.showOpenDialog(parent, {
+          title: `Pilih folder save saat ini untuk ${folder.files} file`,
+          defaultPath: folder.targetFolder || app.getPath("documents"),
+          properties: ["openDirectory"],
+        });
+        if (!result.canceled && result.filePaths[0]) return recovery.mapFolder(token, folderToken, result.filePaths[0]);
         return recovery.snapshot();
       }
       case "restore": {

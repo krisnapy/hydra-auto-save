@@ -4,18 +4,19 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-async function harness({ confirm = false, cancelled = false, failQueue = false, legacy = false, kind = 'file', targetProfiles = [] } = {}) {
+async function harness({ confirm = false, cancelled = false, failQueue = false, legacy = false, kind = 'file', targetProfiles = [], sourceFolders = [] } = {}) {
   let handler;
   const calls = [], dialogs = [], pickers = [];
   const roots = [{ id: 'r', kind, files: 1, target: '', path: 'C:/new-user/slot.sav' }];
   const recovery = {
-    snapshot: () => ({ sources: [], selection: { token: 'main-token', gameId: 'steam:1', ownership: legacy ? 'legacy' : 'matched', title: 'Old Game', targetTitle: 'New Game', deviceId: 'old-device', createdAt: '2026-11-19', targetProfiles, roots } }),
+    snapshot: () => ({ sources: [], selection: { token: 'main-token', gameId: 'steam:1', ownership: legacy ? 'legacy' : 'matched', title: 'Old Game', targetTitle: 'New Game', deviceId: 'old-device', createdAt: '2026-11-19', targetProfiles, sourceFolders, roots } }),
     targets: async token => { assert.equal(token, 'main-token'); return roots; },
     listLocal: async dir => { calls.push(['local', dir]); return recovery.snapshot(); },
     details: token => { calls.push(['details', token]); return recovery.snapshot(); },
     select: async token => { calls.push(['select', token]); return recovery.snapshot(); },
     chooseTargetProfile: (...args) => { calls.push(['profile', ...args]); },
     map: async (...args) => { calls.push(['map', ...args]); return recovery.snapshot(); },
+    mapFolder: async (...args) => { calls.push(['map-folder', ...args]); return recovery.snapshot(); },
   };
   const modules = {
     'node:path': {}, 'node:fs/promises': {},
@@ -91,6 +92,22 @@ test('source and target paths come from native pickers; cancellation and untrust
   await assert.rejects(h.handler({ trusted: false }, { action: 'profile-recovery', command: 'restore' }), /untrusted/);
 });
 
+
+test('one native folder picker maps a backup group and ignores an injected destination', async () => {
+  const sourceFolders = [{ token: 'group', files: 79, targetFolder: 'C:/gamesaves' }];
+  const h = await harness({ sourceFolders });
+  const request = { command: 'map-folder', token: 'main-token', folderToken: 'group', path: 'C:/forged' };
+  await assert.rejects(h.invoke({ ...request, folderToken: 'invalid' }), /Pilih ulang/);
+  assert.equal(h.pickers.length, 0);
+  await h.invoke(request);
+  assert.deepEqual(h.calls, [['map-folder', 'main-token', 'group', 'D:/native-picker']]);
+  assert.match(h.pickers[0].title, /79 file/);
+  assert.equal(h.pickers[0].defaultPath, 'C:/gamesaves');
+  assert.deepEqual([...h.pickers[0].properties], ['openDirectory']);
+  const cancelled = await harness({ sourceFolders, cancelled: true });
+  await cancelled.invoke(request);
+  assert.deepEqual(cancelled.calls, []);
+});
 
 test('unowned backup is linked only through explicit native claim confirmation', async () => {
   const h = await harness({ confirm: true, legacy: true });

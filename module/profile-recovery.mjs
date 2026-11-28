@@ -63,6 +63,23 @@ function recoveryLocationKey(location) {
   return [paths.basename(paths.dirname(location)), paths.basename(location)].join('/').toLowerCase();
 }
 
+function groupSourceFiles(roots) {
+  const folders = new Map();
+  const windows = path.win32;
+  for (const { id, kind, originalPath } of roots) {
+    if (kind !== 'file' || !windows.isAbsolute(originalPath)) continue;
+    const name = windows.basename(originalPath);
+    if (!profileFileName(name)) continue;
+    const folder = windows.dirname(windows.normalize(originalPath));
+    const key = folder.toLowerCase();
+    if (!folders.has(key)) folders.set(key, { folder, files: [] });
+    folders.get(key).files.push({ id, name });
+  }
+  return new Map([...folders.values()]
+    .filter(({ files }) => files.length > 1 && new Set(files.map(({ name }) => name.toLowerCase())).size === files.length)
+    .map(group => [randomUUID(), group]));
+}
+
 // Each renderer-visible ID is an opaque, session-only capability. Paths, source
 // manifests and account identity remain in the main process.
 export class ProfileRecovery {
@@ -90,6 +107,14 @@ export class ProfileRecovery {
       selection: this.selection ? { token: this.selection.token, ownership: this.selection.ownership, gameId: this.selection.gameId, title: this.selection.source.title, targetTitle: this.selection.gameTitle, sourceGameId: this.selection.value.manifest.gameId, deviceId: this.selection.source.deviceId, createdAt: this.selection.value.manifest.createdAt,
         hasSaveLocations: this.selection.hasSaveLocations,
         targetProfiles: this.selection.targetProfiles.map(({ token, name, folder }) => ({ token, name, folder })),
+        sourceFolders: [...this.selection.sourceFolders].map(([token, { folder, files }]) => {
+          const targets = files.map(({ id, name }) => {
+            const target = this.selection.mapping[id];
+            return target && path.basename(target) === name ? path.dirname(target) : '';
+          });
+          const targetFolder = targets.every(target => target === targets[0]) ? targets[0] : '';
+          return { token, folder, files: files.length, targetFolder };
+        }),
         roots: this.selection.rootSummaries.map(root => ({ ...root, target: this.selection.mapping[root.id] || '' })) } : null };
   }
   reset() {
@@ -264,6 +289,7 @@ export class ProfileRecovery {
     const selection = { token: randomUUID(), gameId, gameTitle: game.title, ownership, source, value: selectionValue(value), rootSummaries, activeRoots, engine: c.engine, config: JSON.stringify(config ?? null) };
     selection.mapping = await this.detectTargets(selection, config?.roots ?? []);
     selection.targetProfiles = await this.detectTargetProfiles(selection, config?.roots ?? []);
+    selection.sourceFolders = selection.targetProfiles.length ? new Map() : groupSourceFiles(rootSummaries);
     if (selection.targetProfiles.length === 1) selection.mapping = selection.targetProfiles[0].mapping;
     selection.hasSaveLocations = false;
     if (activeRoots.some(root => !selection.mapping[root.id])) {
@@ -400,8 +426,25 @@ export class ProfileRecovery {
     const root = s.activeRoots.find(r => r.id === rootId);
     if (!root) throw new Error('Lokasi sumber tidak valid.');
     const resolved = await validateTarget(target, root.kind);
-    this.current(token).mapping[rootId] = resolved;
+    this.current(token);
+    s.mapping = { ...s.mapping, [rootId]: resolved };
     s.manualMapping = true;
+    return this.snapshot();
+  }
+  async mapFolder(token, folderToken, directory) {
+    const s = this.current(token);
+    const group = s.sourceFolders.get(folderToken);
+    if (!group) throw new Error('Pilih ulang folder dari backup lama.');
+    const previousMapping = s.mapping;
+    const folder = await validateTarget(directory, 'directory');
+    const mapping = { ...previousMapping };
+    for (const { id, name } of group.files) mapping[id] = path.join(folder, name);
+    await this.validateMapping(s, mapping, { partial: true });
+    this.current(token);
+    if (s.mapping !== previousMapping) throw new Error('Tujuan berubah. Pilih ulang folder save.');
+    s.mapping = mapping;
+    const configured = this.controller.state.games[s.gameId]?.roots ?? [];
+    s.manualMapping ||= !configured.some(root => root.kind === 'file' && !path.relative(path.dirname(root.path), folder));
     return this.snapshot();
   }
   chooseTargetProfile(token, profileToken) {
@@ -419,10 +462,11 @@ export class ProfileRecovery {
     if (!(await this.controller.getGames()).some(g => g.id === s.gameId)) throw new Error('Game tidak tersedia di pustaka.');
     return roots;
   }
-  async validateMapping(s, mapping) {
+  async validateMapping(s, mapping, { partial = false } = {}) {
     const roots = [];
     for (const root of s.activeRoots) {
       const target = mapping[root.id];
+      if (!target && partial) continue;
       if (!target) throw new Error('Pilih tujuan untuk setiap lokasi save.');
       await validateTarget(target, root.kind);
       roots.push({ id: digest(target).slice(0, 24), path: target, kind: root.kind });

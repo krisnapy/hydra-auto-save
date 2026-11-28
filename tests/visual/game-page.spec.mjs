@@ -263,6 +263,22 @@ test('pemulihan profil lama meminta pemetaan tanpa menunggu game jika folder sav
   await expect(section.getByRole('button', { name: 'Pulihkan setelah game ditutup' })).toHaveCount(0);
 });
 
+test('pemulihan profil lama memakai satu pilihan folder untuk 79 file dan meringkas daftar lokasi', async ({ page }) => {
+  await page.goto('/?scenario=history&bulk-restore');
+  const section = panel(page);
+  await section.getByRole('button', { name: 'Pulihkan dari perangkat/profil lama', exact: true }).click();
+  await section.getByRole('button', { name: 'Cari backup di folder lama' }).click();
+  await section.getByRole('button', { name: 'Pilih backup lama' }).click();
+  const restore = section.getByRole('button', { name: 'Pulihkan versi ini' });
+  await expect(restore).toBeDisabled();
+  await expect(section.getByRole('button', { name: 'Pilih tujuan lokasi 1', exact: true })).toBeHidden();
+  await section.getByRole('button', { name: 'Pilih folder untuk 79 file' }).click();
+  await expect(section.getByRole('button', { name: 'Ubah folder untuk 79 file' })).toBeVisible();
+  await expect(restore).toBeEnabled();
+  await section.getByText('Lihat 79 lokasi save', { exact: true }).click();
+  await expect(section.getByRole('button', { name: 'Ubah tujuan lokasi 79', exact: true })).toBeVisible();
+});
+
 test('pemulihan profil lama dapat langsung dikonfirmasi jika tujuan sudah cocok', async ({ page }) => {
   await visit(page, 'complete');
   const section = panel(page);
