@@ -1,0 +1,30 @@
+{
+  "productName": "Aether Launcher",
+  "version": "2.0.0-alpha.1",
+  "identifier": "com.aetherlauncher.desktop",
+  "build": {
+    "frontendDist": "frontend"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Aether Launcher",
+        "width": 1080,
+        "height": 740,
+        "minWidth": 420,
+        "minHeight": 520,
+        "create": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.png", "icons/icon.ico"]
+  }
+}

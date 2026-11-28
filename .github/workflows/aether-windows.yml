@@ -1,0 +1,65 @@
+name: Aether Launcher Windows installer
+
+on:
+  push:
+    branches: [v2/aether-launcher]
+    paths:
+      - aether-launcher/**
+      - .github/workflows/aether-windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: aether-launcher
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc
+      - name: Test save location detection
+        run: cargo +1.100.1 test --locked --target x86_64-pc-windows-msvc
+      - name: Build Windows x64 NSIS installer
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+        run: npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+      - name: Verify installer and generate checksum
+        run: |
+          $installers = @(Get-ChildItem 'target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) {
+            throw "Expected one NSIS installer, found $($installers.Count)"
+          }
+          $installer = $installers[0]
+          $testDirectory = Join-Path $env:RUNNER_TEMP 'AetherInstallSmoke'
+          $result = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$testDirectory" -Wait -PassThru
+          if ($result.ExitCode -ne 0) {
+            throw "Silent installation failed with exit code $($result.ExitCode)"
+          }
+          if (-not (Test-Path (Join-Path $testDirectory 'aether-launcher.exe') -PathType Leaf)) {
+            throw 'Installed Aether Launcher executable is missing'
+          }
+          $hash = (Get-FileHash -Path $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content -Path "$($installer.FullName).sha256" -Encoding ascii
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-launcher-windows-x64
+          path: |
+            aether-launcher/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            aether-launcher/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sha256
+          if-no-files-found: error

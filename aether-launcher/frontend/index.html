@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Aether Launcher</title>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">A</span> Aether Launcher</div>
+      <nav aria-label="Navigasi utama">
+        <a href="#lokasi-save" aria-current="page">Lokasi save</a>
+      </nav>
+    </aside>
+    <main id="lokasi-save" tabindex="-1">
+      <header>
+        <div>
+          <h1>Lokasi save</h1>
+          <p>Periksa folder save game di profil Windows ini.</p>
+        </div>
+        <button id="scan" type="button">Periksa ulang</button>
+      </header>
+      <p id="feedback" role="status"></p>
+      <section id="results" aria-label="Hasil deteksi" aria-busy="true"></section>
+    </main>
+  </body>
+</html>
