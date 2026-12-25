@@ -11,7 +11,12 @@ pub fn xdg(name: &str, fallback: &Path) -> PathBuf {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
-type GameScan = (Installation, io::Result<Vec<SaveLocation>>);
+pub struct LinuxGame {
+    pub title: String,
+    pub app_id: Option<u32>,
+}
+
+type GameScan = (LinuxGame, io::Result<Vec<SaveLocation>>);
 
 pub fn scan(home: &Path, data: &Path, config: &Path) -> Vec<GameScan> {
     let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
@@ -72,7 +77,11 @@ fn local_mount(line: &str) -> Option<PathBuf> {
     .then_some(path)
 }
 
-fn mounted_libraries(mounts: &str, home: &Path) -> BTreeSet<PathBuf> {
+fn mounted_libraries(
+    mounts: &str,
+    home: &Path,
+    standalone: &mut BTreeSet<PathBuf>,
+) -> BTreeSet<PathBuf> {
     let mut result = BTreeSet::new();
     for mount in mounts.lines().filter_map(local_mount).filter(|p| p != home) {
         // Check the mount, custom top-level libraries and one nested level.
@@ -100,6 +109,17 @@ fn mounted_libraries(mounts: &str, home: &Path) -> BTreeSet<PathBuf> {
             if dir.file_name().is_some_and(|n| n == "steamapps") {
                 if let Some(parent) = dir.parent() {
                     result.insert(parent.to_owned());
+                }
+                continue;
+            }
+            let platform = dir.join("platform/steam");
+            if platform.is_dir() && save_locations::inside(&dir, &platform) {
+                if platform.join("steamapps").is_dir() {
+                    result.insert(platform);
+                } else if std::fs::read_dir(platform)
+                    .is_ok_and(|mut files| files.any(|entry| entry.is_ok()))
+                {
+                    standalone.insert(dir);
                 }
                 continue;
             }
@@ -146,7 +166,8 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
     .into_iter()
     .filter_map(|root| root.canonicalize().ok())
     .collect();
-    let mut libraries = mounted_libraries(mounts, home);
+    let mut standalone = BTreeSet::new();
+    let mut libraries = mounted_libraries(mounts, home, &mut standalone);
     for root in &roots {
         libraries.extend(steam::libraries(root));
     }
@@ -155,7 +176,7 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
         .chain(libraries.difference(&roots))
         .flat_map(|root| steam::profiles(root))
         .collect();
-    steam::from_libraries(&libraries)
+    let mut games: Vec<_> = steam::from_libraries(&libraries)
         .into_iter()
         .filter(|game| {
             !game.title.starts_with("Steam Linux Runtime")
@@ -164,9 +185,81 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
         })
         .map(|game| {
             let locations = locations(&game, &libraries, &profiles, [home, data, config]);
-            (game, locations)
+            (
+                LinuxGame {
+                    title: game.title,
+                    app_id: Some(game.app_id),
+                },
+                locations,
+            )
         })
-        .collect()
+        .collect();
+    for dir in standalone {
+        let Some(title) = dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if games
+            .iter()
+            .any(|(game, _)| game.title.eq_ignore_ascii_case(title))
+        {
+            continue;
+        }
+        let platform = dir.join("platform/steam");
+        let app_id = [&dir, &platform].into_iter().find_map(|path| {
+            let path = path.join("steam_appid.txt");
+            let meta = path.symlink_metadata().ok()?;
+            if !meta.is_file() || meta.len() > 32 {
+                return None;
+            }
+            std::fs::read_to_string(path)
+                .ok()?
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|id| *id > 0)
+        });
+        if app_id.is_some() && games.iter().any(|(game, _)| game.app_id == app_id) {
+            continue;
+        }
+        let mut saves = match app_id {
+            Some(id) => locations(
+                &Installation {
+                    title: title.to_owned(),
+                    app_id: id,
+                    directory: dir.clone(),
+                },
+                &libraries,
+                &profiles,
+                [home, data, config],
+            ),
+            None => Ok(save_locations::candidate_locations(
+                title,
+                &dir,
+                &Folders {
+                    local: Some(data.into()),
+                    roaming: Some(config.into()),
+                    local_low: Some(config.join("unity3d")),
+                    documents: Some(home.join("Documents")),
+                    ..Folders::default()
+                },
+            )),
+        };
+        if let Ok(items) = &mut saves {
+            items.extend(save_locations::candidate_locations(
+                title,
+                &platform,
+                &Folders::default(),
+            ));
+        }
+        games.push((
+            LinuxGame {
+                title: title.to_owned(),
+                app_id,
+            },
+            saves,
+        ));
+    }
+    games
 }
 
 fn locations(
@@ -340,5 +433,35 @@ mod tests {
         assert_eq!(games[1].1.as_ref().unwrap()[0].directory, saves);
         assert!(run(&mount.replace("ntfs3", "nfs")).is_empty());
         assert_eq!(run(&mount.replace("ntfs3", "ext4")).len(), 2);
+    }
+
+    #[test]
+    fn standalone_platform_on_removable_media() {
+        let fixture = Fixture::new();
+        let home = &fixture.0;
+        let disk = home.join("run/media/krisna/DATA");
+        let path = disk.join("Phantom Blade Zero/platform/steam");
+        fs::create_dir_all(&path).unwrap();
+        let mounts = format!(
+            "12 2 8:5 / {} rw - fuseblk /dev/sdc1 rw",
+            disk.display().to_string().replace(' ', r"\040")
+        );
+        let run = || scan_with_mounts(home, &home.join("data"), &home.join("config"), &mounts);
+        assert!(run().is_empty());
+        fs::write(path.join("steam_api64.dll"), b"fixture").unwrap();
+        let results = run();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].0.title, "Phantom Blade Zero");
+        assert_eq!(results[0].0.app_id, None);
+        assert!(results[0].1.as_ref().unwrap().is_empty());
+        fs::write(path.join("steam_appid.txt"), b"12345\n").unwrap();
+        fs::create_dir(path.join("saves")).unwrap();
+        fs::write(path.join("saves/slot.sav"), b"fixture").unwrap();
+        let results = run();
+        assert_eq!(results[0].0.app_id, Some(12345));
+        assert_eq!(
+            results[0].1.as_ref().unwrap()[0].directory,
+            path.join("saves")
+        );
     }
 }

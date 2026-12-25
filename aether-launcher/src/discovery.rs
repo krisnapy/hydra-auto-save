@@ -212,7 +212,7 @@ pub(crate) fn scan_games() -> ScanReport {
         for (game, result) in crate::linux::scan(&home, &data, &config) {
             let result = match result {
                 Ok(locations)
-                    if locations.is_empty() && !matches!(game.app_id, 292030 | 1245620) =>
+                    if locations.is_empty() && !matches!(game.app_id, Some(292030 | 1245620)) =>
                 {
                     ScanResult::Unknown
                 }
@@ -220,8 +220,12 @@ pub(crate) fn scan_games() -> ScanReport {
             };
             games.push(GameLocations {
                 title: game.title,
-                steam_app_id: Some(game.app_id),
-                store: "Steam",
+                steam_app_id: game.app_id,
+                store: if game.app_id.is_some() {
+                    "Steam"
+                } else {
+                    "Game lokal · kandidat"
+                },
                 result,
             });
         }

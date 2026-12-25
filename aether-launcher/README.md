@@ -34,4 +34,6 @@ CI membuat binary Tauri di Ubuntu 24.04, mengemasnya dengan makepkg di Arch Linu
 
 ### Library di partisi lain
 
-Pasang partisi di pengelola file, pastikan folder `steamapps` bisa dibaca, lalu pilih **Periksa ulang**. Setiap pemindaian membaca ulang mount lokal Linux, termasuk NTFS, exFAT, ext4, dan Btrfs. Aether memeriksa lokasi umum seperti `SteamLibrary` dan `Program Files (x86)/Steam`, serta folder khusus hingga dua tingkat dari titik mount dengan batas 512 entri per partisi. Untuk lokasi lebih dalam, daftarkan library di Steam. Aether tidak memasang partisi sendiri. Game memerlukan manifest `appmanifest_*.acf` dan direktori instalasi di `steamapps/common`.
+Pasang partisi di pengelola file, pastikan folder `steamapps` bisa dibaca, lalu pilih **Periksa ulang**. Setiap pemindaian membaca ulang mount lokal Linux, termasuk NTFS, exFAT, ext4, dan Btrfs. Aether memeriksa lokasi umum seperti `SteamLibrary` dan `Program Files (x86)/Steam`, serta folder khusus hingga dua tingkat dari titik mount dengan batas 512 entri per partisi. Untuk lokasi lebih dalam, daftarkan library di Steam. Aether tidak memasang partisi sendiri. Instalasi Steam standar memerlukan manifest `appmanifest_*.acf` dan direktori instalasi di `steamapps/common`.
+
+Untuk game di luar library, Aether juga mengenali folder `<Nama Game>/platform/steam/` yang berisi file atau subfolder. Jika tidak ada manifest atau `steam_appid.txt`, nama folder game muncul sebagai kandidat lokal. Pengenalan folder saja tidak membuktikan bahwa game sudah terpasang atau save tersedia.
