@@ -31,3 +31,7 @@ Unduh salah satu artefak workflow Aether Launcher Linux packages dan ekstrak ZIP
 - AppImage — `chmod +x ./*.AppImage` lalu `./*.AppImage`. Jika FUSE 2 tidak tersedia, gunakan `./*.AppImage --appimage-extract-and-run`.
 
 CI membuat binary Tauri di Ubuntu 24.04, mengemasnya dengan makepkg di Arch Linux dan menguji instalasi menggunakan pacman. AppImage diuji lewat Xvfb. Paket alpha belum ditandatangani.
+
+### Library di partisi lain
+
+Pasang partisi di pengelola file, pastikan folder `steamapps` bisa dibaca, lalu pilih **Periksa ulang**. Setiap pemindaian membaca ulang mount lokal Linux, termasuk NTFS, exFAT, ext4, dan Btrfs. Aether memeriksa lokasi umum seperti `SteamLibrary` dan `Program Files (x86)/Steam`, serta folder khusus hingga dua tingkat dari titik mount dengan batas 512 entri per partisi. Untuk lokasi lebih dalam, daftarkan library di Steam. Aether tidak memasang partisi sendiri. Game memerlukan manifest `appmanifest_*.acf` dan direktori instalasi di `steamapps/common`.

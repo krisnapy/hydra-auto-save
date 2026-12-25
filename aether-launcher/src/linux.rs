@@ -14,6 +14,127 @@ pub fn xdg(name: &str, fallback: &Path) -> PathBuf {
 type GameScan = (Installation, io::Result<Vec<SaveLocation>>);
 
 pub fn scan(home: &Path, data: &Path, config: &Path) -> Vec<GameScan> {
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    scan_with_mounts(home, data, config, &mounts)
+}
+
+fn local_mount(line: &str) -> Option<PathBuf> {
+    let (fields, device) = line.split_once(" - ")?;
+    let mut device = device.split_whitespace();
+    let fs = device.next()?;
+    let source = device.next()?;
+    if !source.starts_with("/dev/")
+        || source.starts_with("/dev/loop")
+        || !matches!(
+            fs,
+            "ext2"
+                | "ext3"
+                | "ext4"
+                | "btrfs"
+                | "xfs"
+                | "f2fs"
+                | "ntfs"
+                | "ntfs3"
+                | "fuseblk"
+                | "exfat"
+                | "vfat"
+                | "bcachefs"
+        )
+    {
+        return None;
+    }
+    let mount = fields
+        .split_whitespace()
+        .nth(4)?
+        .replace(r"\040", " ")
+        .replace(r"\011", "\t")
+        .replace(r"\012", "\n")
+        .replace(r"\134", r"\");
+    let path = PathBuf::from(mount);
+    (path.is_absolute()
+        && !matches!(
+            path.to_str()?,
+            "/" | "/home" | "/var" | "/usr" | "/boot" | "/opt" | "/tmp" | "/srv" | "/root"
+        )
+        && ![
+            "/boot",
+            "/var/lib",
+            "/var/log",
+            "/var/cache",
+            "/usr",
+            "/etc",
+            "/sys",
+            "/proc",
+            "/dev",
+        ]
+        .iter()
+        .any(|dir| path.starts_with(dir)))
+    .then_some(path)
+}
+
+fn mounted_libraries(mounts: &str, home: &Path) -> BTreeSet<PathBuf> {
+    let mut result = BTreeSet::new();
+    for mount in mounts.lines().filter_map(local_mount).filter(|p| p != home) {
+        // Check the mount, custom top-level libraries and one nested level.
+        // Do not walk into arbitrary subtrees, symlinks or installed games.
+        let mut pending = vec![(mount.clone(), 0)];
+        for name in [
+            "SteamLibrary",
+            "Steam",
+            "Games/SteamLibrary",
+            "Games/Steam",
+            "Program Files (x86)/Steam",
+            "Program Files/Steam",
+        ] {
+            let path = mount.join(name);
+            if path.join("steamapps").is_dir() {
+                result.insert(path);
+            }
+        }
+        let mut budget = 512;
+        while let Some((dir, depth)) = pending.pop() {
+            if dir.join("steamapps").is_dir() {
+                result.insert(dir);
+                continue;
+            }
+            if dir.file_name().is_some_and(|n| n == "steamapps") {
+                if let Some(parent) = dir.parent() {
+                    result.insert(parent.to_owned());
+                }
+                continue;
+            }
+            if depth == 2 || budget == 0 {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.take(budget).flatten() {
+                budget -= 1;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(['.', '$'])
+                    || matches!(
+                        &*name,
+                        "Windows"
+                            | "Users"
+                            | "System Volume Information"
+                            | "ProgramData"
+                            | "lost+found"
+                    )
+                {
+                    continue;
+                }
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    pending.push((entry.path(), depth + 1));
+                }
+            }
+        }
+    }
+    result
+}
+
+fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Vec<GameScan> {
     let roots: BTreeSet<_> = [
         data.join("Steam"),
         home.join(".local/share/Steam"),
@@ -25,24 +146,22 @@ pub fn scan(home: &Path, data: &Path, config: &Path) -> Vec<GameScan> {
     .into_iter()
     .filter_map(|root| root.canonicalize().ok())
     .collect();
-    let mut games = BTreeMap::new();
-    let mut profiles = Vec::new();
-    let mut libraries = BTreeSet::new();
-    for root in roots {
-        libraries.extend(steam::libraries(&root));
-        profiles.extend(steam::profiles(&root));
-        for game in steam::installations(&root) {
-            if game.title.starts_with("Steam Linux Runtime")
-                || game.title.starts_with("Proton ")
-                || game.title == "Steamworks Common Redistributables"
-            {
-                continue;
-            }
-            games.entry(game.app_id).or_insert(game);
-        }
+    let mut libraries = mounted_libraries(mounts, home);
+    for root in &roots {
+        libraries.extend(steam::libraries(root));
     }
-    games
-        .into_values()
+    let profiles: Vec<_> = roots
+        .iter()
+        .chain(libraries.difference(&roots))
+        .flat_map(|root| steam::profiles(root))
+        .collect();
+    steam::from_libraries(&libraries)
+        .into_iter()
+        .filter(|game| {
+            !game.title.starts_with("Steam Linux Runtime")
+                && !game.title.starts_with("Proton ")
+                && game.title != "Steamworks Common Redistributables"
+        })
         .map(|game| {
             let locations = locations(&game, &libraries, &profiles, [home, data, config]);
             (game, locations)
@@ -172,7 +291,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(data.join("studio/custom")).unwrap();
         fs::write(data.join("studio/custom/slot.dat"), b"save").unwrap();
-        let run = || scan(home, &data, &home.join(".config"));
+        let run = || scan_with_mounts(home, &data, &home.join(".config"), "");
         let initial = run();
         assert_eq!(initial.len(), 3);
         assert_eq!(
@@ -191,5 +310,35 @@ mod tests {
         let result = run();
         assert_eq!(result[1].1.as_ref().unwrap()[0].directory, witcher);
         assert_eq!(result[2].1.as_ref().unwrap()[0].directory, save);
+    }
+
+    #[test]
+    fn auto_discovers_mounted_windows_and_custom_libraries_after_rescan() {
+        let fixture = Fixture::new();
+        let home = &fixture.0;
+        let disk = home.join("Data SSD");
+        let mount = format!(
+            "31 29 8:3 / {} rw - ntfs3 /dev/sdb3 rw",
+            disk.display().to_string().replace(' ', r"\040")
+        );
+        let run =
+            |info: &str| scan_with_mounts(home, &home.join("data"), &home.join("config"), info);
+        for (id, name) in [
+            (292030, "Program Files (x86)/Steam"),
+            (32, "Custom/Library"),
+            (32, "SteamLibrary"),
+        ] {
+            let apps = disk.join(name).join("steamapps");
+            std::fs::create_dir_all(apps.join("common/Test")).unwrap();
+            std::fs::write(apps.join(format!("appmanifest_{id}.acf")),format!(r#""AppState" {{ "appid" "{id}" "name" "Test" "installdir" "Test" "StateFlags" "4" }}"#)).unwrap();
+        }
+        let saves = disk.join("Program Files (x86)/Steam/steamapps/compatdata/292030/pfx/drive_c/users/steamuser/Documents/The Witcher 3/gamesaves");
+        std::fs::create_dir_all(&saves).unwrap();
+        assert!(run("").is_empty());
+        let games = run(&mount);
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[1].1.as_ref().unwrap()[0].directory, saves);
+        assert!(run(&mount.replace("ntfs3", "nfs")).is_empty());
+        assert_eq!(run(&mount.replace("ntfs3", "ext4")).len(), 2);
     }
 }

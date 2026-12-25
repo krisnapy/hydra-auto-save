@@ -12,7 +12,10 @@ pub struct Installation {
 
 pub fn libraries(steam: &Path) -> BTreeSet<PathBuf> {
     let mut libraries = BTreeSet::from([steam.to_owned()]);
-    if let Ok(file) = keyvalues::read(&steam.join("steamapps/libraryfolders.vdf")) {
+    for location in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+        let Ok(file) = keyvalues::read(&steam.join(location)) else {
+            continue;
+        };
         if let Some(entries) = keyvalues::entries(&file, "libraryfolders") {
             for (key, value) in entries {
                 if key.parse::<u32>().is_err() {
@@ -32,7 +35,10 @@ pub fn libraries(steam: &Path) -> BTreeSet<PathBuf> {
 }
 
 pub fn installations(steam: &Path) -> Vec<Installation> {
-    let libraries = libraries(steam);
+    from_libraries(&libraries(steam))
+}
+
+pub fn from_libraries(libraries: &BTreeSet<PathBuf>) -> Vec<Installation> {
     let mut games = BTreeMap::new();
     for library in libraries {
         let steamapps = library.join("steamapps");
