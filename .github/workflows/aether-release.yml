@@ -30,39 +30,61 @@ jobs:
           read -r label version windows image pacman <<< "$(cat manifest)"
           [[ "$label" == "$channel" && "$version" == "$(jq -r .version aether-launcher/tauri.conf.json)" ]]
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]]
-          printf '%s  %s\n' "$windows" aether-setup.exe "$image" aether.AppImage "$pacman" aether-launcher.pkg.tar.zst > SHA256SUMS
+          zero=$(printf '%064d' 0)
+          : > SHA256SUMS
+          for os in windows linux; do
+            run=$(jq -r ".$os // empty" updates/publish.json)
+            if [[ -z "$run" ]]; then
+              if [[ "$os" == windows ]]; then
+                [[ "$windows" == "$zero" ]]
+              else
+                [[ "$image" == "$zero" && "$pacman" == "$zero" ]]
+              fi
+              continue
+            fi
+            [[ "$run" =~ ^[1-9][0-9]*$ ]]
+            echo "$os=$run" >> "$GITHUB_OUTPUT"
+            if [[ "$os" == windows ]]; then
+              printf '%s  %s\n' "$windows" aether-setup.exe >> SHA256SUMS
+            else
+              printf '%s  %s\n' "$image" aether.AppImage "$pacman" aether-launcher.pkg.tar.zst >> SHA256SUMS
+            fi
+          done
+          test -s SHA256SUMS
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           previous=$(jq -r '.previous_linux // empty' updates/publish.json)
           if [[ -n "$previous" ]]; then
             [[ "$previous" =~ ^[0-9]+$ ]]
-            jq -jr '.payload' "updates/$channel.json" > previous-manifest
-            jq -r '.signature' "updates/$channel.json" | base64 -d > previous-signature
+            prior="updates/linux/$channel.json"
+            if [[ ! -f "$prior" ]]; then prior="updates/$channel.json"; fi
+            jq -jr '.payload' "$prior" > previous-manifest
+            jq -r '.signature' "$prior" | base64 -d > previous-signature
             openssl pkeyutl -verify -pubin -inkey aether-launcher/update-public.pem -rawin -in previous-manifest -sigfile previous-signature
             echo "previous=$previous" >> "$GITHUB_OUTPUT"
           fi
-          for os in windows linux; do
-            run=$(jq -er ".$os | numbers" updates/publish.json)
-            echo "$os=$run" >> "$GITHUB_OUTPUT"
-          done
       - uses: actions/download-artifact@v4
+        if: steps.feed.outputs.windows
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.feed.outputs.windows }}
           name: aether-launcher-windows-x64
           path: win
       - uses: actions/download-artifact@v4
+        if: steps.feed.outputs.linux
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.feed.outputs.linux }}
           pattern: aether-launcher-*-x86_64
           path: linux
-      - name: Check all three binaries before publication
+      - name: Check selected binaries before publication
         run: |
           mkdir dist
-          cp win/*-setup.exe dist/aether-setup.exe
-          cp linux/aether-launcher-appimage-x86_64/*.AppImage dist/aether.AppImage
-          cp linux/aether-launcher-pacman-x86_64/*.pkg.tar.zst dist/aether-launcher.pkg.tar.zst
+          if [[ -d win ]]; then cp win/*-setup.exe dist/aether-setup.exe; fi
+          if [[ -d linux ]]; then
+            cp linux/aether-launcher-appimage-x86_64/*.AppImage dist/aether.AppImage
+            cp linux/aether-launcher-pacman-x86_64/*.pkg.tar.zst dist/aether-launcher.pkg.tar.zst
+          fi
           cp SHA256SUMS dist/
           cp updates/candidate.json "dist/${{ steps.feed.outputs.channel }}.json"
           cd dist
