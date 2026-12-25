@@ -1,9 +1,9 @@
 {
   "channel": "alpha",
-  "windows": 51858751789,
-  "linux": 51858751792,
+  "windows": null,
+  "linux": 51861623219,
   "linux_history": {
-    "alpha": 51813772914
+    "alpha": 51858751792
   },
-  "previous_linux": 51813772914
+  "previous_linux": 51858751792
 }
