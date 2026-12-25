@@ -13,6 +13,8 @@ mod windows_folders;
 
 mod discovery;
 #[cfg(any(target_os = "linux", all(test, unix)))]
+mod launch;
+#[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
 #[cfg(any(windows, target_os = "linux", test))]
 mod standalone;
@@ -45,13 +47,24 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            scan_save_locations,
-            updates::launcher_version,
-            updates::check_update,
-            updates::install_update
-        ])
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        scan_save_locations,
+        updates::launcher_version,
+        updates::check_update,
+        updates::install_update,
+        launch::play,
+        launch::sessions
+    ]);
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        scan_save_locations,
+        updates::launcher_version,
+        updates::check_update,
+        updates::install_update
+    ]);
+    builder
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "Buka Aether Launcher", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;

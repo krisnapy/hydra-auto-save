@@ -8,6 +8,8 @@ pub(crate) struct ScanReport {
 
 #[derive(Serialize)]
 struct GameLocations {
+    #[cfg(target_os = "linux")]
+    launch: crate::launch::Options,
     title: String,
     steam_app_id: Option<u32>,
     store: &'static str,
@@ -259,6 +261,7 @@ pub(crate) fn scan_games() -> ScanReport {
                 result => known_result(result),
             };
             games.push(GameLocations {
+                launch: game.launch,
                 installation: game
                     .installation
                     .as_ref()

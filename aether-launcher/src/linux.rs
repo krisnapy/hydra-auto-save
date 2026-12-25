@@ -14,6 +14,7 @@ pub fn xdg(name: &str, fallback: &Path) -> PathBuf {
 pub struct LinuxGame {
     pub title: String,
     pub app_id: Option<u32>,
+    pub launch: crate::launch::Options,
     pub installation: Option<PathBuf>,
 }
 
@@ -165,10 +166,13 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
         .filter(|path| path != home)
         .chain([home.join("Games"), home.join("games"), data.join("games")]);
     let standalone = crate::standalone::scan(paths);
-    let mut libraries = mounted_libraries(mounts, home);
+    let mut libraries = BTreeSet::new();
     for root in &roots {
         libraries.extend(steam::libraries(root));
     }
+    // Only consider runners from configured libraries, never arbitrary mounted disks.
+    let mut catalog = crate::launch::Catalog::new(data, &roots, &libraries);
+    libraries.extend(mounted_libraries(mounts, home));
     let profiles: Vec<_> = roots
         .iter()
         .chain(libraries.difference(&roots))
@@ -187,6 +191,7 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
                 LinuxGame {
                     title: game.title,
                     app_id: Some(game.app_id),
+                    launch: catalog.steam(game.app_id),
                     installation: None,
                 },
                 locations,
@@ -238,12 +243,14 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
         games.push((
             LinuxGame {
                 title: title.to_owned(),
+                launch: catalog.local(&dir, game.executables),
                 installation: Some(dir),
                 app_id,
             },
             saves,
         ));
     }
+    catalog.publish();
     games
 }
 

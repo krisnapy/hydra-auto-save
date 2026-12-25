@@ -1,0 +1,434 @@
+//! The webview selects a scanned target by ID. No command lines or paths cross into play().
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Mutex,
+};
+
+#[derive(Serialize)]
+pub struct Options {
+    id: String,
+    choices: Vec<Choice>,
+    needs_runner: bool,
+}
+
+#[derive(Serialize)]
+struct Choice {
+    key: String,
+    executable: String,
+    runner: String,
+}
+
+#[derive(Clone, Debug)]
+enum Runner {
+    Steam(u32),
+    Native,
+    Wine(PathBuf),
+    Umu(PathBuf, Option<PathBuf>),
+    Proton(PathBuf, PathBuf),
+}
+
+#[derive(Clone)]
+struct Target {
+    id: String,
+    file: PathBuf,
+    runner: Runner,
+    data: PathBuf,
+}
+
+type Targets = BTreeMap<String, Target>;
+static TARGETS: Mutex<Targets> = Mutex::new(BTreeMap::new());
+#[derive(Clone, Serialize)]
+pub struct Session {
+    running: bool,
+    message: String,
+}
+type Sessions = BTreeMap<String, Session>;
+static SESSIONS: Mutex<Sessions> = Mutex::new(BTreeMap::new());
+
+fn executable(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn system(name: &str) -> Option<PathBuf> {
+    ["/usr/bin", "/usr/local/bin", "/bin"]
+        .into_iter()
+        .map(|dir| Path::new(dir).join(name))
+        .find(|p| executable(p))
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub struct Catalog {
+    data: PathBuf,
+    runners: Vec<(String, Runner)>,
+    targets: Targets,
+}
+
+impl Catalog {
+    pub fn new(data: &Path, roots: &BTreeSet<PathBuf>, libraries: &BTreeSet<PathBuf>) -> Self {
+        let umu = system("umu-run");
+        let mut runners = Vec::new();
+        if let Some(path) = &umu {
+            runners.push((
+                "UMU · Proton otomatis".into(),
+                Runner::Umu(path.clone(), None),
+            ));
+        }
+        let mut tools = BTreeSet::new();
+        for dir in roots
+            .iter()
+            .map(|r| r.join("compatibilitytools.d"))
+            .chain(libraries.iter().map(|r| r.join("steamapps/common")))
+            .chain([
+                data.join("umu"),
+                PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+            ])
+        {
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains("proton")
+                    && executable(&path.join("proton"))
+                {
+                    if let Ok(real) = path.canonicalize() {
+                        tools.insert(real);
+                    }
+                }
+            }
+        }
+        for tool in tools.into_iter().rev() {
+            let name = tool.file_name().unwrap_or_default().to_string_lossy();
+            if let Some(path) = &umu {
+                runners.push((
+                    format!("UMU · {name}"),
+                    Runner::Umu(path.clone(), Some(tool)),
+                ));
+            } else if let Some(root) = roots.first() {
+                runners.push((
+                    name.into_owned(),
+                    Runner::Proton(tool.join("proton"), root.clone()),
+                ));
+            }
+        }
+        if let Some(path) = system("wine") {
+            runners.push(("Wine".into(), Runner::Wine(path)));
+        }
+        Self {
+            data: data.join("aether-launcher"),
+            runners,
+            targets: Targets::new(),
+        }
+    }
+
+    pub fn publish(self) {
+        *TARGETS.lock().unwrap() = self.targets;
+    }
+
+    pub fn steam(&mut self, app: u32) -> Options {
+        let id = format!("steam-{app}");
+        self.targets.insert(
+            id.clone(),
+            Target {
+                id: id.clone(),
+                file: PathBuf::new(),
+                runner: Runner::Steam(app),
+                data: self.data.clone(),
+            },
+        );
+        Options {
+            id: id.clone(),
+            needs_runner: false,
+            choices: vec![Choice {
+                key: id,
+                executable: String::new(),
+                runner: "Steam".into(),
+            }],
+        }
+    }
+
+    pub fn local(&mut self, root: &Path, files: Vec<PathBuf>) -> Options {
+        let id = digest(root.as_os_str().as_encoded_bytes());
+        let mut choices = Vec::new();
+        let needs_runner = !files.is_empty() && self.runners.is_empty();
+        for file in files {
+            if !file.is_absolute()
+                || file.canonicalize().as_ref().ok() != Some(&file)
+                || !file.starts_with(root)
+            {
+                continue;
+            }
+            let native = [("Linux native".to_string(), Runner::Native)];
+            let runners = if file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            {
+                self.runners.as_slice()
+            } else {
+                &native
+            };
+            for (label, runner) in runners {
+                let key = digest(format!("{id}:{file:?}:{runner:?}").as_bytes());
+                self.targets.insert(
+                    key.clone(),
+                    Target {
+                        id: id.clone(),
+                        file: file.clone(),
+                        runner: runner.clone(),
+                        data: self.data.clone(),
+                    },
+                );
+                choices.push(Choice {
+                    key,
+                    executable: file.file_name().unwrap().to_string_lossy().into_owned(),
+                    runner: label.clone(),
+                });
+            }
+        }
+        Options {
+            id,
+            choices,
+            needs_runner,
+        }
+    }
+}
+
+impl Target {
+    fn command(&self) -> Result<Command, String> {
+        let file = &self.file;
+        if let Runner::Steam(app) = self.runner {
+            let mut cmd = Command::new(system("xdg-open").ok_or("Pasang xdg-utils dan Steam.")?);
+            cmd.arg(format!("steam://rungameid/{app}"));
+            return Ok(cmd);
+        }
+        if !file.is_file() || file.canonicalize().as_ref().ok() != Some(file) {
+            return Err("File game berubah atau partisi belum terpasang. Periksa ulang.".into());
+        }
+        let base = self.data.join("prefixes").join(&self.id);
+        let prefix = base.join(match self.runner {
+            Runner::Wine(_) => "wine",
+            Runner::Umu(..) => "umu",
+            _ => "pfx",
+        });
+        if !matches!(self.runner, Runner::Native) {
+            fs::create_dir_all(&prefix).map_err(|e| format!("Gagal membuat prefix game. {e}"))?;
+        }
+        let mut cmd = match &self.runner {
+            Runner::Steam(_) => unreachable!(),
+            Runner::Native => {
+                if !executable(file) {
+                    return Err("File game belum memiliki izin eksekusi (+x).".into());
+                }
+                Command::new(file)
+            }
+            Runner::Wine(wine) => {
+                let mut c = Command::new(wine);
+                c.env("WINEPREFIX", prefix).arg(file);
+                c
+            }
+            Runner::Umu(umu, tool) => {
+                let mut c = Command::new(umu);
+                c.env("GAMEID", "umu-default")
+                    .env("WINEPREFIX", prefix)
+                    .arg(file);
+                if let Some(path) = tool {
+                    c.env("PROTONPATH", path);
+                } else {
+                    c.env_remove("PROTONPATH");
+                }
+                c
+            }
+            Runner::Proton(proton, steam) => {
+                let mut c = Command::new(proton);
+                c.env("STEAM_COMPAT_DATA_PATH", base)
+                    .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam)
+                    .arg("run")
+                    .arg(file);
+                c
+            }
+        };
+        cmd.current_dir(file.parent().unwrap());
+        Ok(cmd)
+    }
+
+    fn start(&self) -> Result<Session, String> {
+        let mut cmd = self.command()?;
+        let logs = self.data.join("logs");
+        fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+        let log = logs.join(format!("{}.log", self.id));
+        let mut sessions = SESSIONS.lock().unwrap();
+        if sessions.get(&self.id).is_some_and(|s| s.running) {
+            return Err("Game sudah dijalankan.".into());
+        }
+        let output = fs::File::create(&log).map_err(|e| e.to_string())?;
+        // AppImage libraries must not shadow the host's graphics stack.
+        if std::env::var_os("APPIMAGE").is_some() {
+            for name in [
+                "LD_LIBRARY_PATH",
+                "LD_PRELOAD",
+                "GTK_PATH",
+                "GIO_MODULE_DIR",
+                "GDK_PIXBUF_MODULE_FILE",
+                "APPDIR",
+                "APPIMAGE",
+            ] {
+                cmd.env_remove(name);
+            }
+        }
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(output)
+            .spawn()
+            .map_err(|e| format!("Gagal menjalankan game. Periksa izin partisi dan runner. {e}"))?;
+        let steam = matches!(self.runner, Runner::Steam(_));
+        let state = Session {
+            running: true,
+            message: if steam {
+                "Menghubungi Steam…"
+            } else {
+                "Proses game aktif"
+            }
+            .into(),
+        };
+        let id = self.id.clone();
+        sessions.insert(id.clone(), state.clone());
+        std::thread::spawn(move || {
+            let message = match child.wait() {
+                Ok(status) if status.success() && steam => "Permintaan dikirim ke Steam.".into(),
+                Ok(status) if status.success() => "Proses game selesai.".into(),
+                Ok(status) => format!("Proses gagal ({status}). Lihat {}", log.display()),
+                Err(e) => e.to_string(),
+            };
+            SESSIONS.lock().unwrap().insert(
+                id,
+                Session {
+                    running: false,
+                    message,
+                },
+            );
+        });
+        Ok(state)
+    }
+}
+
+#[tauri::command]
+pub async fn play(key: String) -> Result<Session, String> {
+    let target = TARGETS
+        .lock()
+        .unwrap()
+        .get(&key)
+        .cloned()
+        .ok_or("Periksa ulang pustaka game.")?;
+    tauri::async_runtime::spawn_blocking(move || target.start())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn sessions() -> Sessions {
+    SESSIONS.lock().unwrap().clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::fs::symlink, thread, time::Duration};
+
+    #[test]
+    fn standalone_launch_keeps_cwd_and_arguments_and_reaps_child() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let dir = root.join("Phantom Blade Zero/platform/steam");
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("PBZ.exe");
+        fs::write(&exe, b"fixture").unwrap();
+        fs::write(dir.join("setup.exe"), b"fixture").unwrap();
+        fs::write(dir.join("steam_api64.dll"), b"fixture").unwrap();
+        let game = crate::standalone::scan([root.clone()]).pop().unwrap();
+        assert_eq!(game.executables, vec![exe.clone()]);
+        let fake = root.join("wine");
+        fs::write(&fake,b"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$1\" \"$WINEPREFIX\" > called\nsleep 0.2\nexit 7\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut catalog = Catalog {
+            data: root.clone(),
+            runners: vec![("Wine".into(), Runner::Wine(fake))],
+            targets: Targets::new(),
+        };
+        let view = catalog.local(&game.root, game.executables);
+        let target = &catalog.targets[&view.choices[0].key];
+        assert!(target.start().unwrap().running);
+        assert!(target.start().is_err());
+        for _ in 0..200 {
+            if !sessions()[&view.id].running {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(sessions()[&view.id].message.contains("7"));
+        let prefix = root.join("prefixes").join(&view.id).join("wine");
+        assert_eq!(
+            fs::read_to_string(dir.join("called")).unwrap(),
+            format!(
+                "{}\n{}\n{}\n",
+                dir.display(),
+                exe.display(),
+                prefix.display()
+            )
+        );
+        fs::remove_file(&exe).unwrap();
+        symlink("/bin/sh", exe).unwrap();
+        assert!(target.command().is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn steam_dispatch_uses_registered_id_only() {
+        let mut catalog = Catalog::new(Path::new("/tmp"), &BTreeSet::new(), &BTreeSet::new());
+        let view = catalog.steam(292030);
+        let cmd = catalog.targets[&view.choices[0].key].command().unwrap();
+        assert_eq!(cmd.get_args().next().unwrap(), "steam://rungameid/292030");
+    }
+
+    #[test]
+    fn native_permissions_and_proton_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().canonicalize().unwrap();
+        let file = data.join("Game with spaces.x86_64");
+        fs::write(&file, b"#!/bin/sh\nexit 0\n").unwrap();
+        let mut target = Target {
+            id: "test".into(),
+            file: file.clone(),
+            runner: Runner::Native,
+            data: data.clone(),
+        };
+        assert!(target.command().is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(target.command().unwrap().status().unwrap().success());
+        target.runner = Runner::Proton("/usr/bin/proton".into(), data.clone());
+        let cmd = target.command().unwrap();
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("run"), file.as_os_str()]
+        );
+        target.runner = Runner::Umu("/usr/bin/umu-run".into(), Some(data.clone()));
+        let cmd = target.command().unwrap();
+        assert!(cmd
+            .get_envs()
+            .any(|(k, v)| k == "PROTONPATH" && v == Some(data.as_os_str())));
+    }
+}

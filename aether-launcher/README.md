@@ -40,4 +40,14 @@ Pasang partisi di pengelola file, pastikan folder `steamapps` bisa dibaca, lalu 
 
 Aether mencari kandidat game di partisi lokal Linux yang sudah terpasang, `~/Games`, `~/games`, dan `$XDG_DATA_HOME/games` (default `~/.local/share/games`). Windows memakai drive lokal, drive lepas pasang dan folder Games pengguna. Pencarian berjalan saat jendela dibuka atau **Periksa ulang** dipilih. Tiap akar dibatasi enam tingkat, 1.200 direktori dan 24.000 entri, maksimal 2.048 entri per direktori. Folder sistem, direktori tersembunyi, dan steamapps dilewati oleh pemindai standalone.
 
-Aether mencocokkan executable dengan penanda Steam, GOG, Unity, Unreal dan beberapa format data game. Di direktori koleksi seperti Games, Aether juga mempertimbangkan ukuran executable dan kecocokan nama. Nama produk dari metadata Windows dipakai bila tersedia. Aether tidak menjalankan file yang ditemukan. Kartu kandidat menampilkan folder game secara terpisah dari lokasi save. Kandidat perlu diverifikasi, terutama jika game memakai launcher khusus atau prefix Wine di lokasi lain.
+Aether mencocokkan executable dengan penanda Steam, GOG, Unity, Unreal dan beberapa format data game. Di direktori koleksi seperti Games, Aether juga mempertimbangkan ukuran executable dan kecocokan nama. Nama produk dari metadata Windows dipakai bila tersedia. Pemindaian tidak menjalankan file yang ditemukan. Kartu kandidat menampilkan folder game secara terpisah dari lokasi save. Kandidat perlu diverifikasi, terutama jika game memakai launcher khusus atau prefix Wine di lokasi lain.
+
+## Menjalankan game di Linux (alpha.6)
+
+Pilih **Mainkan** di Pustaka game. Periksa nama file dan folder sebelum menjalankan game lokal. Pilihan file dan runner tersimpan per instalasi. Deteksi save tidak memblokir peluncuran.
+
+- Game terdaftar di Steam memakai handler `steam://` melalui `xdg-open`. Atur Proton di Steam. Aether hanya mengonfirmasi pengiriman permintaan.
+- Game Linux lokal perlu izin eksekusi dan partisi yang mengizinkan eksekusi.
+- Untuk game lokal Windows, pasang `umu-launcher` atau Wine lalu pilih **Periksa ulang**. UMU otomatis dapat mengunduh Proton. Versi Proton lokal dari pustaka Steam terdaftar dan compatibilitytools.d juga dapat dipilih. Tanpa UMU, Proton langsung memerlukan instalasi Steam lokal.
+- Contoh uji di CachyOS — pasang partisi DATA, pilih `PBZ.exe` dengan UMU, lalu pilih **Mainkan**. Periksa apakah menu utama muncul dan status berubah setelah keluar. Proses peluncur perantara dapat berakhir sebelum game ditutup.
+- Prefix terpisah per game dan keluarga runner di `$XDG_DATA_HOME/aether-launcher/prefixes`. Berpindah keluarga runner bisa mengubah data lokal yang terlihat. Log stderr terakhir di `$XDG_DATA_HOME/aether-launcher/logs`. Nilai bawaan XDG_DATA_HOME adalah `~/.local/share`.

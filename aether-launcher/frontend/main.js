@@ -15,7 +15,78 @@ const messages = {
   error: ["Folder gagal diperiksa", ""],
 };
 
-function gameCard({ title, steam_app_id, store, installation, result }) {
+const controls = new Map();
+let timer;
+function track(id, state) {
+  controls.get(id)?.(state);
+  if (state.running && !timer) timer = setTimeout(refreshSessions, 2000);
+}
+
+async function refreshSessions() {
+  clearTimeout(timer);
+  timer = null;
+  try {
+    const sessions = await window.__TAURI__.core.invoke("sessions");
+    for (const [id, state] of Object.entries(sessions)) track(id, state);
+  } catch (error) {
+    feedback.textContent = "Status game tidak tersedia. " + String(error);
+  }
+}
+
+function launchControls(card, heading, { id, choices, needs_runner }) {
+  const status = element("p", "", "play-state");
+  status.setAttribute("role", "status");
+  if (!choices.length) {
+    status.textContent = needs_runner
+      ? "Pasang umu-launcher atau Wine, lalu periksa ulang. UMU dapat mengunduh Proton saat pertama digunakan."
+      : "File game belum ditemukan. Periksa isi folder dan akses partisi.";
+    card.append(status);
+    return;
+  }
+  const play = element("button", "▶  Mainkan", "play");
+  heading.append(play);
+  const pref = "launch:" + id;
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "File game dan runner");
+  for (const { key, executable, runner } of choices) {
+    const option = element("option", [executable, runner].filter(Boolean).join(" · "));
+    option.value = key;
+    select.append(option);
+  }
+  const previous = localStorage.getItem(pref);
+  if (choices.some(c => c.key === previous)) select.value = previous;
+  const options = element("div", "", "play-options");
+  if (choices.length > 1) options.append(select);
+  else if (choices[0].executable) options.append(element("code", select.selectedOptions[0].textContent));
+  const note = element("p", "");
+  function updateNote() {
+    note.textContent = choices[select.selectedIndex].runner === "UMU · Proton otomatis"
+      ? "UMU dapat mengunduh Proton saat pertama digunakan." : "";
+  }
+  select.onchange = () => {
+    localStorage.setItem(pref, select.value);
+    updateNote();
+  };
+  updateNote();
+  card.append(options, note, status);
+  controls.set(id, ({ running, message }) => {
+    play.disabled = select.disabled = running;
+    play.textContent = running ? "Berjalan…" : "▶  Mainkan";
+    status.textContent = message;
+  });
+  play.onclick = async () => {
+    play.disabled = select.disabled = true;
+    status.textContent = "Menyiapkan game…";
+    try {
+      track(id, await window.__TAURI__.core.invoke("play", { key: select.value }));
+    } catch (error) {
+      track(id, { running: false, message: String(error) });
+      void refreshSessions();
+    }
+  };
+}
+
+function gameCard({ launch, title, steam_app_id, store, installation, result }) {
   const card = element("article", "", "game");
   const heading = element("div", "", "game-heading");
   const identity = document.createElement("div");
@@ -28,17 +99,22 @@ function gameCard({ title, steam_app_id, store, installation, result }) {
     card.append(path);
   }
 
+  if (launch) launchControls(card, heading, launch);
+  const details = document.createElement("details");
+  const summary = element("summary", "");
+  details.append(summary);
+  card.append(details);
   if (result.state !== "ready") {
     const [label, description] = messages[result.state];
-    heading.append(element("span", label, `status ${result.state}`));
-    card.append(element("p", result.message ?? description, "detail"));
+    summary.append(element("span", label, `status ${result.state}`));
+    details.append(element("p", result.message ?? description, "detail"));
     return card;
   }
 
   const count = result.locations.length;
   const candidates = result.locations.every((location) => location.source === "candidate");
   const label = candidates ? `${count} kandidat lokasi` : `${count} lokasi ditemukan`;
-  heading.append(element("span", label, candidates ? "status unknown" : "status ready"));
+  summary.append(element("span", label, candidates ? "status unknown" : "status ready"));
   const list = document.createElement("ul");
   list.className = "locations";
   for (const location of result.locations) {
@@ -49,14 +125,14 @@ function gameCard({ title, steam_app_id, store, installation, result }) {
     item.append(element("code", location.directory));
     list.append(item);
   }
-  card.append(list);
+  details.append(list);
   return card;
 }
 
 async function scan() {
   button.disabled = true;
   results.setAttribute("aria-busy", "true");
-  feedback.textContent = "Mendeteksi game dan lokasi save…";
+  feedback.textContent = "Mendeteksi game…";
   try {
     const invoke = window.__TAURI__?.core?.invoke;
     if (!invoke) {
@@ -64,7 +140,9 @@ async function scan() {
       return;
     }
     const { supported, games } = await invoke("scan_save_locations");
+    controls.clear();
     results.replaceChildren(...games.map(gameCard));
+    if (controls.size) void refreshSessions();
     if (!supported) {
       feedback.textContent = "Deteksi game dan lokasi save tersedia di Windows dan Linux.";
     } else if (!games.length) {

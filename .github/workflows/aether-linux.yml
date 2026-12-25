@@ -34,9 +34,9 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64 xvfb dbus-x11
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64 xvfb dbus-x11 xdg-utils
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - name: Test Steam and Proton discovery
+      - name: Test game discovery and Linux launch
         run: cargo test --release --locked
       - name: Build Linux executable
         run: npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build --no-bundle -- --locked

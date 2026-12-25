@@ -9,6 +9,8 @@ use std::{
 pub struct Game {
     pub title: String,
     pub root: PathBuf,
+    #[cfg(unix)]
+    pub executables: Vec<PathBuf>,
     pub bin: PathBuf,
     pub app_id: Option<u32>,
 }
@@ -291,12 +293,19 @@ pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
                     }
                 }
             }
-            binaries.sort_by_key(|(s, _, _)| (!s.contains("shipping"), s.len()));
+            binaries.sort_by_key(|(s, _, _)| {
+                (
+                    !s.contains("shipping"),
+                    s.ends_with("launcher.exe"),
+                    s.len(),
+                    s.clone(),
+                )
+            });
             let platform = name(&dir).eq_ignore_ascii_case("steam")
                 && dir
                     .parent()
                     .is_some_and(|p| name(p).eq_ignore_ascii_case("platform"));
-            let executable = binaries.iter().find(|(s, path, native)| {
+            let mut matches = binaries.iter().filter(|(s, path, native)| {
                 let stem = s.rsplit_once('.').map_or(s.as_str(), |(stem, _)| stem);
                 let same_name = name(&dir)
                     .replace([' ', '-', '_'], "")
@@ -325,6 +334,7 @@ pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
                 }
                 true
             });
+            let executable = matches.next();
             if executable.is_some() || (platform && marker && binaries.is_empty()) {
                 let root = game_root(&dir, &base);
                 let product = executable.and_then(|(_, p, _)| product_name(p));
@@ -341,6 +351,12 @@ pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
                         title,
                         root: root.to_owned(),
                         app_id: app_id(root, &dir),
+                        #[cfg(unix)]
+                        executables: executable
+                            .into_iter()
+                            .chain(matches)
+                            .map(|(_, path, _)| path.clone())
+                            .collect(),
                         bin: dir.clone(),
                     });
                 }
