@@ -11,6 +11,7 @@ struct GameLocations {
     title: String,
     steam_app_id: Option<u32>,
     store: &'static str,
+    installation: Option<String>,
     result: ScanResult,
 }
 
@@ -85,6 +86,7 @@ pub(crate) fn scan_games() -> ScanReport {
                 }
             };
             GameLocations {
+                installation: None,
                 title: game.title.clone(),
                 steam_app_id: Some(game.app_id),
                 store: "Steam",
@@ -109,12 +111,49 @@ pub(crate) fn scan_games() -> ScanReport {
                 _ => candidate_result(&game.title, &game.directory, &folders),
             };
             games.push(GameLocations {
+                installation: None,
                 title: game.title,
                 store,
                 steam_app_id: None,
                 result,
             });
         }
+    }
+
+    for game in crate::standalone::scan(crate::standalone::drives()) {
+        if games.iter().any(|g| {
+            g.title.eq_ignore_ascii_case(&game.title)
+                || game.app_id.is_some() && game.app_id == g.steam_app_id
+        }) {
+            continue;
+        }
+        let result = match game.app_id.or_else(|| known_game(&game.title)) {
+            Some(292030) => known_result(witcher()),
+            Some(1245620) => known_result(elden_ring()),
+            _ => {
+                let mut locations =
+                    save_locations::candidate_locations(&game.title, &game.root, &folders);
+                if game.bin != game.root {
+                    locations.extend(save_locations::candidate_locations(
+                        &game.title,
+                        &game.bin,
+                        &Default::default(),
+                    ));
+                }
+                if locations.is_empty() {
+                    ScanResult::Unknown
+                } else {
+                    ready(locations)
+                }
+            }
+        };
+        games.push(GameLocations {
+            installation: Some(game.root.to_string_lossy().into_owned()),
+            title: game.title,
+            steam_app_id: game.app_id,
+            store: "Game lokal · kandidat",
+            result,
+        });
     }
 
     // Preserve discovery of existing saves when no launcher lists the game.
@@ -131,6 +170,7 @@ pub(crate) fn scan_games() -> ScanReport {
         if let Ok(locations) = locations {
             if !locations.is_empty() {
                 games.push(GameLocations {
+                    installation: None,
                     title: title.into(),
                     store: "Save lokal",
                     steam_app_id: None,
@@ -219,12 +259,16 @@ pub(crate) fn scan_games() -> ScanReport {
                 result => known_result(result),
             };
             games.push(GameLocations {
+                installation: game
+                    .installation
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
                 title: game.title,
                 steam_app_id: game.app_id,
-                store: if game.app_id.is_some() {
-                    "Steam"
-                } else {
+                store: if game.installation.is_some() {
                     "Game lokal · kandidat"
+                } else {
+                    "Steam"
                 },
                 result,
             });

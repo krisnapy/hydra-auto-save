@@ -14,6 +14,8 @@ mod windows_folders;
 mod discovery;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
+#[cfg(any(windows, target_os = "linux", test))]
+mod standalone;
 mod updates;
 
 use discovery::{scan_games, ScanReport};

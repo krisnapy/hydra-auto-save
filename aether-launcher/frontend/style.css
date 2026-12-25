@@ -36,7 +36,7 @@ button:disabled { opacity: .65; cursor: wait; }
 .detail { margin-top: 12px; }
 .locations { display: grid; gap: 8px; padding: 0; margin: 14px 0 0; list-style: none; }
 .locations li { display: grid; gap: 4px; padding: 9px 11px; background: #111319; border-radius: 6px; font-size: 13px; }
-.locations code { overflow-wrap: anywhere; color: var(--muted); }
+.detail code, .locations code { overflow-wrap: anywhere; color: var(--muted); }
 
 @media (max-width: 740px) {
   body { display: block; }

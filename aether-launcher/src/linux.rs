@@ -14,6 +14,7 @@ pub fn xdg(name: &str, fallback: &Path) -> PathBuf {
 pub struct LinuxGame {
     pub title: String,
     pub app_id: Option<u32>,
+    pub installation: Option<PathBuf>,
 }
 
 type GameScan = (LinuxGame, io::Result<Vec<SaveLocation>>);
@@ -77,11 +78,7 @@ fn local_mount(line: &str) -> Option<PathBuf> {
     .then_some(path)
 }
 
-fn mounted_libraries(
-    mounts: &str,
-    home: &Path,
-    standalone: &mut BTreeSet<PathBuf>,
-) -> BTreeSet<PathBuf> {
+fn mounted_libraries(mounts: &str, home: &Path) -> BTreeSet<PathBuf> {
     let mut result = BTreeSet::new();
     for mount in mounts.lines().filter_map(local_mount).filter(|p| p != home) {
         // Check the mount, custom top-level libraries and one nested level.
@@ -116,10 +113,6 @@ fn mounted_libraries(
             if platform.is_dir() && save_locations::inside(&dir, &platform) {
                 if platform.join("steamapps").is_dir() {
                     result.insert(platform);
-                } else if std::fs::read_dir(platform)
-                    .is_ok_and(|mut files| files.any(|entry| entry.is_ok()))
-                {
-                    standalone.insert(dir);
                 }
                 continue;
             }
@@ -166,8 +159,13 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
     .into_iter()
     .filter_map(|root| root.canonicalize().ok())
     .collect();
-    let mut standalone = BTreeSet::new();
-    let mut libraries = mounted_libraries(mounts, home, &mut standalone);
+    let paths = mounts
+        .lines()
+        .filter_map(local_mount)
+        .filter(|path| path != home)
+        .chain([home.join("Games"), home.join("games"), data.join("games")]);
+    let standalone = crate::standalone::scan(paths);
+    let mut libraries = mounted_libraries(mounts, home);
     for root in &roots {
         libraries.extend(steam::libraries(root));
     }
@@ -189,36 +187,20 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
                 LinuxGame {
                     title: game.title,
                     app_id: Some(game.app_id),
+                    installation: None,
                 },
                 locations,
             )
         })
         .collect();
-    for dir in standalone {
-        let Some(title) = dir.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if games
-            .iter()
-            .any(|(game, _)| game.title.eq_ignore_ascii_case(title))
-        {
-            continue;
-        }
-        let platform = dir.join("platform/steam");
-        let app_id = [&dir, &platform].into_iter().find_map(|path| {
-            let path = path.join("steam_appid.txt");
-            let meta = path.symlink_metadata().ok()?;
-            if !meta.is_file() || meta.len() > 32 {
-                return None;
-            }
-            std::fs::read_to_string(path)
-                .ok()?
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|id| *id > 0)
-        });
-        if app_id.is_some() && games.iter().any(|(game, _)| game.app_id == app_id) {
+    for game in standalone {
+        let dir = game.root;
+        let title = game.title.as_str();
+        let app_id = game.app_id;
+        let platform = game.bin;
+        if games.iter().any(|(g, _)| {
+            g.title.eq_ignore_ascii_case(title) || app_id.is_some() && g.app_id == app_id
+        }) {
             continue;
         }
         let mut saves = match app_id {
@@ -245,15 +227,18 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
             )),
         };
         if let Ok(items) = &mut saves {
-            items.extend(save_locations::candidate_locations(
-                title,
-                &platform,
-                &Folders::default(),
-            ));
+            if platform != dir {
+                items.extend(save_locations::candidate_locations(
+                    title,
+                    &platform,
+                    &Folders::default(),
+                ));
+            }
         }
         games.push((
             LinuxGame {
                 title: title.to_owned(),
+                installation: Some(dir),
                 app_id,
             },
             saves,

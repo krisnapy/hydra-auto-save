@@ -15,13 +15,18 @@ const messages = {
   error: ["Folder gagal diperiksa", ""],
 };
 
-function gameCard({ title, steam_app_id, store, result }) {
+function gameCard({ title, steam_app_id, store, installation, result }) {
   const card = element("article", "", "game");
   const heading = element("div", "", "game-heading");
   const identity = document.createElement("div");
-  identity.append(element("h2", title), element("p", steam_app_id ? `Steam App ID ${steam_app_id}` : store));
+  identity.append(element("h2", title), element("p", steam_app_id ? `${store} · App ID ${steam_app_id}` : store));
   heading.append(identity);
   card.append(heading);
+  if (installation) {
+    const path = element("p", "Folder game · ", "detail");
+    path.append(element("code", installation));
+    card.append(path);
+  }
 
   if (result.state !== "ready") {
     const [label, description] = messages[result.state];
