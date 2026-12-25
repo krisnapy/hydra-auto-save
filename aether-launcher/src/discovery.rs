@@ -8,7 +8,7 @@ pub(crate) struct ScanReport {
 
 #[derive(Serialize)]
 struct GameLocations {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(test, unix)))]
     launch: crate::launch::Options,
     title: String,
     steam_app_id: Option<u32>,
@@ -38,7 +38,7 @@ struct Location {
     source: &'static str,
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", all(test, unix))))]
 pub(crate) fn scan_games() -> ScanReport {
     ScanReport {
         supported: false,
@@ -238,6 +238,7 @@ fn ready(locations: Vec<crate::save_locations::SaveLocation>) -> ScanResult {
                 source: match location.source {
                     Source::GameRule => "game_rule",
                     Source::SteamCloud => "steam_cloud",
+                    Source::Manifest => "manifest",
                     Source::Candidate => "candidate",
                 },
             })
@@ -245,13 +246,21 @@ fn ready(locations: Vec<crate::save_locations::SaveLocation>) -> ScanResult {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub(crate) fn scan_games() -> ScanReport {
     let mut games = Vec::new();
     if let Some(home) = std::env::home_dir() {
         let data = crate::linux::xdg("XDG_DATA_HOME", &home.join(".local/share"));
         let config = crate::linux::xdg("XDG_CONFIG_HOME", &home.join(".config"));
         for (game, result) in crate::linux::scan(&home, &data, &config) {
+            let result = result.map(|mut roots| {
+                for location in &mut roots {
+                    if let Ok(path) = location.directory.canonicalize() {
+                        location.directory = path
+                    }
+                }
+                roots
+            });
             let result = match result {
                 Ok(locations)
                     if locations.is_empty() && !matches!(game.app_id, Some(292030 | 1245620)) =>
@@ -277,6 +286,22 @@ pub(crate) fn scan_games() -> ScanReport {
             });
         }
     }
+    *crate::backups::GAMES.lock().unwrap() = games
+        .iter()
+        .map(|g| {
+            let roots = match &g.result {
+                ScanResult::Ready { locations } => locations
+                    .iter()
+                    .map(|l| std::path::PathBuf::from(&l.directory))
+                    .collect(),
+                _ => vec![],
+            };
+            (
+                g.launch.id.clone(),
+                crate::backups::register(&g.title, g.steam_app_id, roots),
+            )
+        })
+        .collect();
     games.sort_by_cached_key(|game| game.title.to_lowercase());
     ScanReport {
         supported: true,

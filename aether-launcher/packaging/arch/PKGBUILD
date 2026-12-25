@@ -1,9 +1,10 @@
 pkgname=aether-launcher
-pkgver=2.0.0_alpha.8
+pkgver=2.0.0_alpha.9
 pkgrel=1
 pkgdesc="Desktop game library and save discovery for Steam and Proton"
 arch=('x86_64')
 depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'xdg-utils' 'polkit' 'openssl')
+optdepends=('mangohud: overlay performa' 'lib32-mangohud: overlay game 32-bit' 'libsecret: OneDrive via Secret Service' 'zenity: pilih folder backup' 'kdialog: pilih folder backup di KDE' 'winetricks: komponen Wine')
 options=('!strip' '!debug')
 
 # CI stages the release executable and icon alongside this recipe.

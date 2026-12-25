@@ -191,7 +191,7 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
                 LinuxGame {
                     title: game.title,
                     app_id: Some(game.app_id),
-                    launch: catalog.steam(game.app_id),
+                    launch: catalog.steam(game.app_id, game.directory.clone()),
                     installation: None,
                 },
                 locations,
@@ -257,8 +257,135 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
             saves,
         ));
     }
+    // Unreal titles may store progress beside the game, outside the Wine prefix.
+    let manifest = crate::manifest::database(data);
+    let ctx = crate::manifest::Context {
+        native: [home, data, config],
+        libraries: &libraries,
+        profiles: &profiles,
+    };
+    for (game, result) in &mut games {
+        let Some(root) = game
+            .installation
+            .as_ref()
+            .or(game.launch.steam_root.as_ref())
+        else {
+            continue;
+        };
+        let (mut found, checked) = installed_saves(root);
+        if let Some(db) = &manifest {
+            found.extend(ctx.find(
+                db,
+                &game.title,
+                game.app_id,
+                root,
+                &catalog.prefix_base(&game.launch),
+            ));
+        }
+        game.launch.save_checks = checked;
+        if !found.is_empty() {
+            if result.is_err() {
+                *result = Ok(vec![])
+            }
+            let Ok(items) = result else { continue };
+            for location in found {
+                if let Some(old) = items
+                    .iter_mut()
+                    .find(|l| l.directory.canonicalize().as_ref().ok() == Some(&location.directory))
+                {
+                    if old.source == save_locations::Source::Candidate
+                        && location.source == save_locations::Source::Manifest
+                    {
+                        old.source = save_locations::Source::Manifest;
+                    }
+                    if old.profile.is_none() {
+                        old.profile = location.profile
+                    }
+                } else {
+                    items.push(location)
+                }
+            }
+        }
+    }
     catalog.publish();
     games
+}
+
+// Only inspect fixed Saved/SaveGames subtrees, not arbitrary installation files.
+fn installed_saves(root: &Path) -> (Vec<SaveLocation>, Vec<PathBuf>) {
+    let mut projects = vec![root.to_owned()];
+    for e in std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .take(256)
+        .flatten()
+    {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            projects.push(e.path())
+        }
+    }
+    let mut checked = vec![];
+    let mut found = vec![];
+    let mut budget = 4096usize;
+    for project in projects {
+        let saved = project.join("Saved");
+        let base = saved.join("SaveGames");
+        if !saved.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !base.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
+            if project
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("project"))
+            {
+                checked.push(base)
+            }
+            continue;
+        }
+        checked.push(base.clone());
+        let mut pending = vec![(base.clone(), 0)];
+        while let Some((path, depth)) = pending.pop() {
+            if budget == 0 {
+                break;
+            }
+            let mut hit = false;
+            for item in std::fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .take(budget.min(1024))
+                .flatten()
+            {
+                budget -= 1;
+                let Ok(kind) = item.file_type() else { continue };
+                if kind.is_dir() && depth < 3 {
+                    if depth == 0 && item.file_name().eq_ignore_ascii_case("steam") {
+                        checked.push(item.path())
+                    }
+                    pending.push((item.path(), depth + 1));
+                } else if kind.is_file() && !hit && save_locations::looks_like_save(&item.path()) {
+                    hit = true;
+                }
+            }
+            if !hit || !save_locations::inside(root, &path) {
+                continue;
+            }
+            let Ok(directory) = path.canonicalize() else {
+                continue;
+            };
+            let profile = path
+                .strip_prefix(&base)
+                .ok()
+                .and_then(|p| p.file_name())
+                .filter(|n| !n.eq_ignore_ascii_case("steam"))
+                .map(|n| n.to_string_lossy().into_owned());
+            found.push(SaveLocation {
+                directory,
+                profile,
+                source: save_locations::Source::Candidate,
+            });
+        }
+    }
+    found.sort_by(|a, b| a.directory.cmp(&b.directory));
+    (found, checked)
 }
 
 // Private Aether prefixes belong to a single installation. A project folder
@@ -544,6 +671,43 @@ mod tests {
         assert_eq!(games[1].1.as_ref().unwrap()[0].directory, saves);
         assert!(run(&mount.replace("ntfs3", "nfs")).is_empty());
         assert_eq!(run(&mount.replace("ntfs3", "ext4")).len(), 2);
+    }
+
+    #[test]
+    fn pbz_install_profiles_outside_prefix() {
+        let f = Fixture::new();
+        let root = f.0.join("Games/Phantom Blade Zero");
+        let exe = root.join("platform/steam");
+        fs::create_dir_all(&exe).unwrap();
+        fs::write(exe.join("PBZ.exe"), b"game").unwrap();
+        fs::write(exe.join("steam_api64.dll"), b"steam").unwrap();
+        fs::create_dir_all(root.join("ProjectPBZ/Binaries/Win64")).unwrap();
+        let steam = root.join("ProjectPBZ/Saved/SaveGames/Steam");
+        for id in ["111", "222", "333"] {
+            fs::create_dir_all(steam.join(id)).unwrap();
+            fs::write(
+                steam.join(id).join("Slot.SAV"),
+                if id == "333" { "" } else { "progress" },
+            )
+            .unwrap();
+        }
+        let other = f.0.join("unrelated");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("unrelated.sav"), "x").unwrap();
+        std::os::unix::fs::symlink(other, steam.join("foreign")).unwrap();
+        let games = scan_with_mounts(&f.0, &f.0.join("data"), &f.0.join("config"), "");
+        let (game, result) = games
+            .iter()
+            .find(|(g, _)| g.installation.as_ref() == Some(&root))
+            .unwrap();
+        assert!(game.launch.save_checks.contains(&steam));
+        let locations = result.as_ref().unwrap();
+        assert_eq!(locations.len(), 2);
+        assert_eq!(locations[0].profile.as_deref(), Some("111"));
+        assert_eq!(
+            locations[1].directory,
+            steam.join("222").canonicalize().unwrap()
+        );
     }
 
     #[test]

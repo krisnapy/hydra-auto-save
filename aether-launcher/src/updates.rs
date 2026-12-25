@@ -174,7 +174,63 @@ struct State {
     pending: Option<(Release, PathBuf)>,
 }
 static STATE: Mutex<State> = Mutex::new(State { pending: None });
-fn check(app: AppHandle, channel: String, manual: bool) -> Result<Option<String>> {
+#[derive(serde::Serialize)]
+pub struct Check {
+    available: Option<String>,
+    server: String,
+    checked_at: u64,
+    cached: bool,
+    fallback_failed: bool,
+}
+
+fn manifest(client: &Client, url: String, api: bool) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let accept = if api {
+        "application/vnd.github.raw+json"
+    } else {
+        "application/json"
+    };
+    client
+        .get(url)
+        .header("Accept", accept)
+        .header("Cache-Control", "no-cache")
+        .header("User-Agent", concat!("Aether/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .map_err(err)?
+        .error_for_status()
+        .map_err(err)?
+        .take(16385)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    if bytes.len() > 16384 {
+        return Err("Manifest terlalu besar.".into());
+    }
+    Ok(bytes)
+}
+
+type Feed = Result<(Vec<u8>, Release)>;
+fn choose_feed(raw: Feed, api: Feed, fallback_failed: &mut bool) -> Feed {
+    Ok(match (raw, api) {
+        (Ok(a), Ok(b)) => {
+            if Version::parse(&a.1.version).map_err(err)?
+                >= Version::parse(&b.1.version).map_err(err)?
+            {
+                a
+            } else {
+                b
+            }
+        }
+        (Ok(a), Err(_)) => {
+            *fallback_failed = true;
+            a
+        }
+        (Err(_), Ok(b)) => b,
+        (Err(a), Err(b)) => return Err(format!("{a}. API GitHub juga gagal. {b}")),
+    })
+}
+
+fn check(app: AppHandle, channel: String, manual: bool) -> Result<Check> {
     if !matches!(channel.as_str(), "stable" | "alpha") {
         return Err("Kanal tidak valid".into());
     }
@@ -201,32 +257,49 @@ fn check(app: AppHandle, channel: String, manual: bool) -> Result<Option<String>
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|d| d < Duration::from_secs(43200));
+        .is_some_and(|d| d < Duration::from_secs(21600));
     let fresh = manual || !recent;
-    let data = if fresh {
-        let url = format!(
-            "https://raw.githubusercontent.com/{REPO}/v2/aether-launcher/updates/{}/{channel}.json",
-            package.platform()
-        );
-        let mut bytes = Vec::new();
-        client
-            .get(url)
-            .timeout(Duration::from_secs(20))
-            .send()
-            .map_err(err)?
-            .error_for_status()
-            .map_err(err)?
-            .take(16385)
-            .read_to_end(&mut bytes)
-            .map_err(err)?;
-        bytes
-    } else {
-        fs::read(&cache).map_err(err)?
+    let key = public_key()?;
+    let validate = |data: Vec<u8>| {
+        let release = verify(&data, &channel, package, &key)?;
+        Ok::<_, String>((data, release))
     };
-    if data.len() > 16384 {
-        return Err("Manifest terlalu besar.".into());
-    }
-    let release = verify(&data, &channel, package, &public_key()?)?;
+    let current = Version::parse(VERSION).map_err(err)?;
+    let mut fallback_failed = false;
+    let (data, release) = if fresh {
+        let path = format!("updates/{}/{channel}.json", package.platform());
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(err)?
+            .as_millis();
+        let raw = manifest(
+            &client,
+            format!("https://raw.githubusercontent.com/{REPO}/v2/aether-launcher/{path}?t={now}"),
+            false,
+        )
+        .and_then(validate);
+        if raw.is_err()
+            || (manual
+                && raw
+                    .as_ref()
+                    .is_ok_and(|(_, r)| Version::parse(&r.version).is_ok_and(|v| v <= current)))
+        {
+            let api = manifest(
+                &client,
+                format!(
+                    "https://api.github.com/repos/{REPO}/contents/{path}?ref=v2%2Faether-launcher"
+                ),
+                true,
+            )
+            .and_then(validate);
+            choose_feed(raw, api, &mut fallback_failed)?
+        } else {
+            raw?
+        }
+    } else {
+        validate(fs::read(&cache).map_err(err)?)?
+    };
+    let server = release.version.clone();
     let path = dir.join(package.name());
     let mut result = None;
     if Version::parse(&release.version).map_err(err)? > Version::parse(VERSION).map_err(err)? {
@@ -242,9 +315,21 @@ fn check(app: AppHandle, channel: String, manual: bool) -> Result<Option<String>
     if fresh {
         let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
         tmp.write_all(&data).map_err(err)?;
-        tmp.persist(cache).map_err(err)?;
+        tmp.persist(&cache).map_err(err)?;
     }
-    Ok(result)
+    Ok(Check {
+        available: result,
+        server,
+        cached: !fresh,
+        fallback_failed,
+        checked_at: cache
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(err)?
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(err)?
+            .as_secs(),
+    })
 }
 
 #[tauri::command]
@@ -253,7 +338,7 @@ pub fn launcher_version() -> &'static str {
 }
 
 #[tauri::command]
-pub async fn check_update(app: AppHandle, channel: String, manual: bool) -> Result<Option<String>> {
+pub async fn check_update(app: AppHandle, channel: String, manual: bool) -> Result<Check> {
     tauri::async_runtime::spawn_blocking(move || check(app, channel, manual))
         .await
         .map_err(err)?
@@ -334,6 +419,45 @@ pub async fn install_update(app: AppHandle, version: String) -> Result<()> {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn newer_verified_feed_wins() {
+        let feed = |version: &str| {
+            Ok((
+                vec![],
+                Release {
+                    version: version.into(),
+                    hash: String::new(),
+                    package: Package::Arch,
+                    envelope: Envelope {
+                        payload: String::new(),
+                        signature: String::new(),
+                    },
+                },
+            ))
+        };
+        let mut failed = false;
+        let a = "2.0.0-alpha.9";
+        let b = "2.0.0-alpha.10";
+        assert_eq!(
+            choose_feed(feed(a), feed(b), &mut failed)
+                .unwrap()
+                .1
+                .version,
+            b
+        );
+        assert_eq!(
+            choose_feed(feed(b), feed(a), &mut failed)
+                .unwrap()
+                .1
+                .version,
+            b
+        );
+        assert!(choose_feed(Err("raw".into()), feed(b), &mut failed).is_ok());
+        assert!(!failed);
+        assert!(choose_feed(feed(a), Err("api".into()), &mut failed).is_ok());
+        assert!(failed);
+        assert!(choose_feed(Err("raw".into()), Err("api".into()), &mut failed).is_err());
+    }
     #[test]
     fn independent_platform_feeds() {
         assert_eq!(Package::Windows.platform(), "windows");

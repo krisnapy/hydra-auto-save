@@ -37,9 +37,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64 xvfb dbus-x11 xdg-utils
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Fetch Ludusavi data only
+        uses: actions/checkout@v4
+        with:
+          repository: mtkennerly/ludusavi-manifest
+          ref: data
+          path: manifest-data
+          persist-credentials: false
+          sparse-checkout: data/manifest.yaml
+          sparse-checkout-cone-mode: false
       - name: Test game discovery and Linux launch
-        run: cargo test --release --locked
+        run: |
+          AETHER_YAML=../manifest-data/data/manifest.yaml cargo test --release --locked
+          test -s target/seed.gz
+          echo "AETHER_SEED=$PWD/target/seed.gz" >> "$GITHUB_ENV"
+
       - name: Build Linux executable
+        env:
+          HYDRA_ONEDRIVE_CLIENT_ID: ${{ secrets.HYDRA_ONEDRIVE_CLIENT_ID }}
         run: npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build --no-bundle -- --locked
       - name: Build and install pacman package on Arch Linux
         id: arch

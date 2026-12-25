@@ -12,7 +12,12 @@ use std::{
 
 #[derive(Serialize)]
 pub struct Options {
-    id: String,
+    #[serde(skip)]
+    pub(crate) steam_root: Option<PathBuf>,
+    pub(crate) save_checks: Vec<PathBuf>,
+    mangohud: bool,
+    hud_modes: [&'static str; 2],
+    pub(crate) id: String,
     choices: Vec<Choice>,
     needs_runner: bool,
     unavailable: Vec<String>,
@@ -66,8 +71,63 @@ impl Runner {
     }
 }
 
+// MangoHud uses fractional low percentiles. 0.01 gives the FPS threshold
+// exceeded by 99% of frames, not the fastest percentile.
+const HUD_MODES: [&str; 2] = [
+    "fps,fps_metrics=0.01,frametime,cpu_stats,gpu_stats",
+    "fps,fps_metrics=0.01,frametime,frame_timing,cpu_stats,cpu_temp,gpu_stats,gpu_temp,vram,ram",
+];
+#[derive(Clone)]
+struct Hud {
+    wrapper: PathBuf,
+    config: String,
+}
+impl Hud {
+    fn selected(mode: u8, position: &str) -> Result<Option<Self>, String> {
+        if mode == 0 {
+            return Ok(None);
+        }
+        let metrics = HUD_MODES
+            .get(usize::from(mode) - 1)
+            .ok_or("Mode overlay tidak valid.")?;
+        if !matches!(
+            position,
+            "top-left" | "top-right" | "bottom-left" | "bottom-right"
+        ) {
+            return Err("Posisi overlay tidak valid.".into());
+        }
+        let wrapper = system("mangohud")
+            .ok_or("Pasang mangohud terlebih dahulu atau nonaktifkan overlay.")?;
+        Ok(Some(Self {
+            wrapper,
+            config: format!("{metrics},position={position}"),
+        }))
+    }
+    fn apply(&self, cmd: Command, runner: &Runner) -> Command {
+        // Avoid injecting host OpenGL libraries into the Proton container.
+        let mut game = if matches!(runner, Runner::Native | Runner::Wine(_)) {
+            let mut wrapped = Command::new(&self.wrapper);
+            wrapped.arg(cmd.get_program()).args(cmd.get_args());
+            for (key, value) in cmd.get_envs() {
+                if let Some(v) = value {
+                    wrapped.env(key, v);
+                } else {
+                    wrapped.env_remove(key);
+                }
+            }
+            wrapped
+        } else {
+            cmd
+        };
+        game.env("MANGOHUD", "1")
+            .env("MANGOHUD_CONFIG", &self.config);
+        game
+    }
+}
+
 #[derive(Clone)]
 struct Target {
+    hud: Option<Hud>,
     id: String,
     file: PathBuf,
     root: PathBuf,
@@ -85,6 +145,64 @@ pub struct Session {
 type Sessions = BTreeMap<String, Session>;
 static SESSIONS: Mutex<Sessions> = Mutex::new(BTreeMap::new());
 
+pub fn active(id: &str) -> bool {
+    if SESSIONS.lock().unwrap().get(id).is_some_and(|s| s.running) {
+        return true;
+    }
+    let root = TARGETS
+        .lock()
+        .unwrap()
+        .values()
+        .find(|t| t.id == id)
+        .map(|t| t.root.clone());
+    root.is_some_and(|root| game_process(&root))
+}
+
+// Steam's xdg-open exits before the actual game. Inspect executable and Wine cwd,
+// without reading command-line arguments or process environments.
+fn game_process(root: &Path) -> bool {
+    if !root.is_absolute() || root.parent().is_none() {
+        return false;
+    }
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
+                return false;
+            }
+            let Ok(exe) = fs::read_link(entry.path().join("exe")) else {
+                return false;
+            };
+            exe.starts_with(root)
+                || (exe
+                    .file_name()
+                    .is_some_and(|s| s.to_string_lossy().starts_with("wine"))
+                    && fs::read_link(entry.path().join("cwd")).is_ok_and(|p| p.starts_with(root)))
+        })
+}
+
+fn wait_for_steam(root: &Path) -> bool {
+    use std::{thread::sleep, time::Duration};
+    for _ in 0..45 {
+        if game_process(root) {
+            let mut misses = 0;
+            while misses < 3 {
+                sleep(Duration::from_secs(2));
+                if game_process(root) {
+                    misses = 0
+                } else {
+                    misses += 1
+                }
+            }
+            return true;
+        }
+        sleep(Duration::from_secs(1));
+    }
+    false
+}
+
 fn executable(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -97,7 +215,7 @@ fn system(name: &str) -> Option<PathBuf> {
         .find(|p| executable(p))
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -177,19 +295,24 @@ impl Catalog {
         *TARGETS.lock().unwrap() = self.targets;
     }
 
-    pub fn steam(&mut self, app: u32) -> Options {
+    pub fn steam(&mut self, app: u32, root: PathBuf) -> Options {
         let id = format!("steam-{app}");
         self.targets.insert(
             id.clone(),
             Target {
+                hud: None,
                 id: id.clone(),
                 file: PathBuf::new(),
-                root: PathBuf::new(),
+                root: root.clone(),
                 runner: Runner::Steam(app),
                 data: self.data.clone(),
             },
         );
         Options {
+            steam_root: Some(root),
+            save_checks: vec![],
+            hud_modes: HUD_MODES,
+            mangohud: system("mangohud").is_some(),
             id: id.clone(),
             needs_runner: false,
             unavailable: Vec::new(),
@@ -248,6 +371,7 @@ impl Catalog {
                 self.targets.insert(
                     key.clone(),
                     Target {
+                        hud: None,
                         id: id.clone(),
                         file: file.clone(),
                         root: root.to_owned(),
@@ -271,6 +395,10 @@ impl Catalog {
             }
         }
         Options {
+            steam_root: None,
+            save_checks: vec![],
+            hud_modes: HUD_MODES,
+            mangohud: system("mangohud").is_some(),
             id,
             choices,
             needs_runner: !unavailable.is_empty(),
@@ -360,15 +488,18 @@ impl Target {
                 c
             }
         };
+        if let Some(hud) = &self.hud {
+            cmd = hud.apply(cmd, &self.runner)
+        }
         cmd.current_dir(file.parent().unwrap());
         Ok(cmd)
     }
 
     fn start(&self) -> Result<Session, String> {
-        self.spawn(self.command()?, false)
+        self.spawn(self.command()?, None, false)
     }
 
-    fn runtime_command(&self) -> Result<Command, String> {
+    fn runtime_command(&self, verbs: &[String]) -> Result<Command, String> {
         if !self.runner.winetricks_supported() {
             return Err("Gunakan Wine, UMU-Proton atau GE-Proton untuk Winetricks.".into());
         }
@@ -391,23 +522,11 @@ impl Target {
             _ => return Err("Runner tidak didukung.".into()),
         };
         fs::create_dir_all(&prefix).map_err(|e| e.to_string())?;
-        cmd.current_dir(&base).arg("vcrun2022");
+        cmd.current_dir(&base).args(verbs);
         Ok(cmd)
     }
 
-    fn spawn(&self, mut cmd: Command, installing: bool) -> Result<Session, String> {
-        let logs = self.data.join("logs");
-        fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
-        let log = logs.join(format!(
-            "{}{}.log",
-            self.id,
-            if installing { "-vcrun2022" } else { "" }
-        ));
-        let mut sessions = SESSIONS.lock().unwrap();
-        if sessions.get(&self.id).is_some_and(|s| s.running) {
-            return Err("Game atau pemasangan komponen masih berjalan.".into());
-        }
-        let output = fs::File::create(&log).map_err(|e| e.to_string())?;
+    fn process(cmd: &mut Command, output: fs::File) -> Result<std::process::Child, String> {
         // AppImage libraries must not shadow the host's graphics stack.
         if std::env::var_os("APPIMAGE").is_some() {
             for name in [
@@ -422,34 +541,97 @@ impl Target {
                 cmd.env_remove(name);
             }
         }
-        let mut child = cmd
-            .stdin(Stdio::null())
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(output)
             .spawn()
-            .map_err(|e| format!("Gagal menjalankan game. Periksa izin partisi dan runner. {e}"))?;
+            .map_err(|e| format!("Gagal memulai proses. {e}"))
+    }
+
+    fn spawn(
+        &self,
+        mut cmd: Command,
+        components: Option<String>,
+        resume: bool,
+    ) -> Result<Session, String> {
+        let installing = components.is_some();
+        let logs = self.data.join("logs");
+        fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+        let log = logs.join(format!(
+            "{}{}.log",
+            self.id,
+            if installing { "-runtime" } else { "" }
+        ));
+        let _guard = crate::backups::IO
+            .try_lock()
+            .map_err(|_| "Tunggu operasi save selesai.")?;
+        if installing && game_process(&self.root) {
+            return Err("Tutup game sebelum memasang komponen.".into());
+        }
+        let mut sessions = SESSIONS.lock().unwrap();
+        if sessions.get(&self.id).is_some_and(|s| s.running) {
+            return Err("Game atau pemasangan komponen masih berjalan.".into());
+        }
+        let output = fs::File::create(&log).map_err(|e| e.to_string())?;
+        let mut child = Self::process(&mut cmd, output)?;
         let steam = matches!(self.runner, Runner::Steam(_));
         let state = Session {
             running: true,
-            message: if installing {
-                "Memasang Microsoft Visual C++ di prefix game…"
+            message: if let Some(names) = components {
+                format!("Memasang {names} di prefix game…")
             } else if steam {
-                "Menghubungi Steam…"
+                "Menghubungi Steam…".into()
             } else {
-                "Proses peluncuran aktif"
-            }
-            .into(),
+                "Proses peluncuran aktif".into()
+            },
         };
+        let target = self.clone();
         let id = self.id.clone();
         sessions.insert(id.clone(), state.clone());
         std::thread::spawn(move || {
-            let message = match child.wait() {
+            let mut installing = installing;
+            let mut result = child.wait().map_err(|e| e.to_string());
+            if resume && result.as_ref().is_ok_and(|s| s.success()) {
+                installing = false;
+                SESSIONS.lock().unwrap().get_mut(&id).unwrap().message =
+                    "Komponen siap. Menjalankan game…".into();
+                result = (|| {
+                    let mut cmd = target.command()?;
+                    let output = fs::OpenOptions::new()
+                        .append(true)
+                        .open(&log)
+                        .map_err(|e| e.to_string())?;
+                    Self::process(&mut cmd, output)?
+                        .wait()
+                        .map_err(|e| e.to_string())
+                })();
+            }
+            let message = match result {
                 Ok(status) if status.success() && installing => {
                     "Winetricks selesai. Coba jalankan game kembali.".into()
                 }
-                Ok(status) if status.success() && steam => "Permintaan dikirim ke Steam.".into(),
+                Ok(status) if status.success() && steam => {
+                    if !crate::backups::enabled(&id) {
+                        "Permintaan dikirim ke Steam.".into()
+                    } else if wait_for_steam(&target.root) {
+                        crate::backups::after_exit(&id)
+                            .unwrap_or_else(|e| format!("Backup otomatis gagal. {e}"))
+                    } else {
+                        "Proses Steam tidak terkonfirmasi. Setelah game ditutup, gunakan Backup sekarang.".into()
+                    }
+                }
                 Ok(status) if status.success() => {
-                    "Proses game selesai. Pilih Periksa ulang untuk mencari save baru.".into()
+                    SESSIONS.lock().unwrap().get_mut(&id).unwrap().message =
+                        "Memeriksa backup otomatis…".into();
+                    if crate::backups::enabled(&id) && game_process(&target.root) {
+                        SESSIONS.lock().unwrap().get_mut(&id).unwrap().message =
+                            "Menunggu game ditutup…".into();
+                        while game_process(&target.root) {
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                        }
+                    }
+                    crate::backups::after_exit(&id)
+                        .unwrap_or_else(|e| format!("Backup otomatis gagal. {e}"))
                 }
                 Ok(status) => format!("Proses gagal ({status}). Lihat {}", log.display()),
                 Err(e) => e.to_string(),
@@ -467,7 +649,39 @@ impl Target {
 }
 
 #[tauri::command]
-pub async fn play(key: String, manual_path: Option<String>) -> Result<Session, String> {
+pub async fn runtime_hint(key: String, manual_path: Option<String>) -> Result<bool, String> {
+    let mut target = TARGETS
+        .lock()
+        .unwrap()
+        .get(&key)
+        .cloned()
+        .ok_or("Periksa ulang pustaka.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(path) = manual_path {
+            target.set_manual(&path)?
+        }
+        let Some(prefix) = target
+            .runner
+            .prefix(&target.data.join("prefixes").join(&target.id))
+        else {
+            return Ok(false);
+        };
+        Ok(target.runner.winetricks_supported()
+            && crate::dependencies::suggest_vc(&target.root, &target.file, &prefix))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn play(
+    key: String,
+    manual_path: Option<String>,
+    auto_runtime: Option<bool>,
+    approve_vc: Option<bool>,
+    overlay: Option<u8>,
+    position: Option<String>,
+) -> Result<Session, String> {
     let mut target = TARGETS
         .lock()
         .unwrap()
@@ -477,6 +691,29 @@ pub async fn play(key: String, manual_path: Option<String>) -> Result<Session, S
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(path) = manual_path {
             target.set_manual(&path)?;
+        }
+        if !matches!(target.runner, Runner::Steam(_)) {
+            target.hud = Hud::selected(
+                overlay.unwrap_or_default(),
+                position.as_deref().unwrap_or("top-left"),
+            )?;
+        }
+        if auto_runtime.unwrap_or(true) && target.runner.winetricks_supported() {
+            let prefix = target
+                .runner
+                .prefix(&target.data.join("prefixes").join(&target.id))
+                .unwrap();
+            let mut verbs = crate::dependencies::plan(&target.file, &prefix);
+            if approve_vc == Some(true) && !verbs.iter().any(|v| v == "vcrun2022") {
+                verbs.push("vcrun2022".into())
+            }
+            if !verbs.is_empty() {
+                return target.spawn(
+                    target.runtime_command(&verbs)?,
+                    Some(verbs.join(", ")),
+                    true,
+                );
+            }
         }
         target.start()
     })
@@ -492,9 +729,15 @@ pub async fn install_vcredist(key: String) -> Result<Session, String> {
         .get(&key)
         .cloned()
         .ok_or("Periksa ulang pustaka game.")?;
-    tauri::async_runtime::spawn_blocking(move || target.spawn(target.runtime_command()?, true))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        target.spawn(
+            target.runtime_command(&["vcrun2022".into()])?,
+            Some("vcrun2022".into()),
+            false,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -509,6 +752,7 @@ mod tests {
 
     #[test]
     fn standalone_launch_keeps_cwd_and_arguments_and_reaps_child() {
+        let _serial = super::PROCESS_TEST.lock().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let dir = root.join("Phantom Blade Zero/platform/steam");
@@ -557,7 +801,7 @@ mod tests {
     #[test]
     fn steam_dispatch_uses_registered_id_only() {
         let mut catalog = Catalog::new(Path::new("/tmp"), &BTreeSet::new(), &BTreeSet::new());
-        let view = catalog.steam(292030);
+        let view = catalog.steam(292030, PathBuf::new());
         let cmd = catalog.targets[&view.choices[0].key].command().unwrap();
         assert_eq!(cmd.get_args().next().unwrap(), "steam://rungameid/292030");
     }
@@ -603,6 +847,7 @@ mod tests {
         let file = root.join("PBZ.exe");
         fs::write(&file, b"fixture").unwrap();
         let mut target = Target {
+            hud: None,
             id: "example".into(),
             file,
             root: root.clone(),
@@ -610,7 +855,7 @@ mod tests {
             runner: Runner::Umu("/usr/bin/umu-run".into(), None),
         };
         let game = target.command().unwrap();
-        let setup = target.runtime_command().unwrap();
+        let setup = target.runtime_command(&["vcrun2022".into()]).unwrap();
         assert_eq!(setup.get_program(), game.get_program());
         assert_eq!(
             setup.get_envs().collect::<Vec<_>>(),
@@ -633,7 +878,7 @@ mod tests {
             Runner::Proton("proton".into(), root.clone()),
         ] {
             target.runner = runner;
-            assert!(target.runtime_command().is_err());
+            assert!(target.runtime_command(&["vcrun2022".into()]).is_err());
         }
     }
     #[test]
@@ -643,6 +888,7 @@ mod tests {
         let root = data.join("Phantom Blade Zero");
         fs::create_dir_all(root.join("steam")).unwrap();
         let mut target = Target {
+            hud: None,
             id: "pbz".into(),
             file: root.join("platform/steam/PBZ.exe"),
             root: root.clone(),
@@ -678,6 +924,7 @@ mod tests {
         let file = data.join("Game with spaces.x86_64");
         fs::write(&file, b"#!/bin/sh\nexit 0\n").unwrap();
         let mut target = Target {
+            hud: None,
             root: data.clone(),
             id: "test".into(),
             file: file.clone(),
@@ -699,4 +946,80 @@ mod tests {
             .get_envs()
             .any(|(k, v)| k == "PROTONPATH" && v == Some(data.as_os_str())));
     }
+}
+
+#[cfg(test)]
+static PROCESS_TEST: Mutex<()> = Mutex::new(());
+#[cfg(test)]
+#[test]
+fn successful_runtime_resumes_game_and_failed_runtime_stops() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    use std::{thread, time::Duration};
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().canonicalize().unwrap();
+    let runner = root.join("umu-run");
+    let file = root.join("PBZ.exe");
+    fs::write(&file, "fixture").unwrap();
+    for success in [true, false] {
+        fs::write(&runner,format!("#!/bin/sh\nif [ \"$1\" = winetricks ]; then echo \"$2\" > \"$WINEPREFIX/installed\"; exit {}; fi\necho started > \"$WINEPREFIX/started\"\n",if success {0}else{1})).unwrap();
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o755)).unwrap();
+        let id = format!("fixture-{success}");
+        let target = Target {
+            hud: None,
+            id: id.clone(),
+            root: root.join("game"),
+            file: file.clone(),
+            data: root.clone(),
+            runner: Runner::Umu(runner.clone(), None),
+        };
+        let cmd = target.runtime_command(&["vcrun2022".into()]).unwrap();
+        target.spawn(cmd, Some("vcrun2022".into()), true).unwrap();
+        for _ in 0..250 {
+            if !sessions()[&id].running {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!sessions()[&id].running);
+        let prefix = root.join("prefixes").join(&id).join("umu");
+        assert_eq!(
+            fs::read_to_string(prefix.join("installed")).unwrap(),
+            "vcrun2022\n"
+        );
+        assert_eq!(prefix.join("started").exists(), success);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn overlay_wraps_game_only_and_preserves_runner_context() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().canonicalize().unwrap();
+    let file = root.join("PBZ.exe");
+    fs::write(&file, "fixture").unwrap();
+    let mut target = Target {
+        id: "hud".into(),
+        file: file.clone(),
+        data: root.clone(),
+        root: root.clone(),
+        runner: Runner::Umu("/usr/bin/umu-run".into(), None),
+        hud: Some(Hud {
+            wrapper: "/usr/bin/mangohud".into(),
+            config: HUD_MODES[1].into(),
+        }),
+    };
+    let game = target.command().unwrap();
+    assert_eq!(game.get_program(), "/usr/bin/umu-run");
+    assert!(game.get_envs().any(|(k, v)| k == "MANGOHUD_CONFIG"
+        && v.unwrap().to_string_lossy().contains("fps_metrics=0.01")));
+    let install = target.runtime_command(&["vcrun2022".into()]).unwrap();
+    assert!(!install.get_envs().any(|(k, _)| k == "MANGOHUD"));
+    target.runner = Runner::Wine("/usr/bin/wine".into());
+    let game = target.command().unwrap();
+    assert_eq!(game.get_program(), "/usr/bin/mangohud");
+    assert_eq!(game.get_args().next().unwrap(), "/usr/bin/wine");
+    assert_eq!(game.get_current_dir(), Some(root.as_path()));
+    assert!(game.get_envs().any(|(k, _)| k == "WINEPREFIX"));
+    assert!(Hud::selected(1, "top-left,other").is_err());
+    assert!(Hud::selected(0, "").unwrap().is_none());
 }

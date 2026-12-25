@@ -8,6 +8,7 @@ pub enum Source {
     GameRule,
     SteamCloud,
     Candidate,
+    Manifest,
 }
 
 #[derive(Default)]

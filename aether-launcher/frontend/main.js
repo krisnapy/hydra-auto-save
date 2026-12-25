@@ -1,3 +1,4 @@
+import {setupSaves,resetSaves,savePanel} from "./saves.js";
 const button = document.querySelector("#scan");
 const feedback = document.querySelector("#feedback");
 const results = document.querySelector("#results");
@@ -33,7 +34,61 @@ async function refreshSessions() {
   }
 }
 
-function launchControls(card, heading, { id, choices, needs_runner, unavailable = [] }, installation) {
+function overlayPanel(id, installed, modes) {
+  const steam = id.startsWith("steam-");
+  const box = element("details", "", "overlay-panel");
+  const summary = element("summary", "");
+  const fields = element("div", "", "play-options");
+  const help = element("p", "");
+  const preview = element("code", "", "play-path");
+  const key = "overlay:" + id;
+  function select(label, values, pref) {
+    const field = element("label", label);
+    const input = element("select", "");
+    input.setAttribute("aria-label", label);
+    for (const [value, title] of values) {
+      const option = element("option", title);
+      option.value = value;
+      input.append(option);
+    }
+    const previous = localStorage.getItem(pref);
+    if (values.some(([v]) => v === previous)) input.value = previous;
+    input.onchange = () => { localStorage.setItem(pref, input.value); describe(); };
+    field.append(input);
+    fields.append(field);
+    return input;
+  }
+  const mode = select(steam ? "Panduan opsi Steam" : "Overlay saat bermain", [
+    ["0", "Nonaktif"], ["1", "Ringkas"], ["2", "Lengkap"],
+  ], key);
+  mode.disabled = !installed && !steam;
+  const position = select("Posisi", [
+    ["top-left", "Kiri atas"], ["top-right", "Kanan atas"],
+    ["bottom-left", "Kiri bawah"], ["bottom-right", "Kanan bawah"],
+  ], key + ":position");
+  function describe() {
+    const level = Number(mode.value);
+    summary.textContent = "Overlay performa · " + (steam ? "Steam" : !installed ? "Perlu MangoHud" : ["Nonaktif", "Ringkas", "Lengkap"][level]);
+    position.disabled = mode.disabled || !level;
+    const metrics = "FPS, 99% FPS (1% low), waktu frame, penggunaan CPU dan GPU" +
+      (level === 2 ? ", suhu, RAM, VRAM dan grafik waktu frame." : ".");
+    help.textContent = metrics + " Shift kanan + F12 untuk tampil atau sembunyi.";
+    preview.textContent = "";
+    if (!installed) {
+      help.textContent += " Pasang MangoHud di CachyOS, lalu pilih Periksa ulang. Untuk game 32-bit tambahkan lib32-mangohud.";
+      preview.textContent = "sudo pacman -S mangohud";
+    }
+    if (steam) {
+      help.textContent += level ? " Tambahkan opsi berikut di Steam › Properties › Launch Options. Sesuaikan jika sudah ada opsi lain." : "Untuk mematikan, hapus opsi MangoHud di Steam.";
+      if (level) preview.textContent = "MANGOHUD_CONFIG=" + modes[level - 1] + ",position=" + position.value + " mangohud %command%";
+    }
+  }
+  describe();
+  box.append(summary, fields, help, preview);
+  return {box, args: () => ({overlay: installed && !steam ? Number(mode.value) : 0, position:position.value})};
+}
+
+function launchControls(card, heading, { id, choices, needs_runner, unavailable = [], mangohud, hud_modes }, installation) {
   const status = element("p", "", "play-state");
   status.setAttribute("role", "status");
   if (!choices.length) {
@@ -92,12 +147,19 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   const explain = element("p", "");
   const install = element("button", "Pasang Visual C++ (vcrun2022)", "runtime");
   support.append(element("summary", "Prefix dan komponen Windows"), prefix, explain, install);
+  const autoLabel = element("label", "");
+  const auto = document.createElement("input");
+  auto.type = "checkbox";
+  auto.checked = localStorage.getItem("runtime:" + id) !== "off";
+  auto.onchange = () => localStorage.setItem("runtime:" + id, auto.checked ? "on" : "off");
+  autoLabel.append(auto, " Pasang otomatis komponen Wine yang diperlukan sebelum bermain");
+  support.insertBefore(autoLabel, install);
   const selected = () => choices.find(c => c.key === select.value);
   function describe() {
     const current = selected();
     support.hidden = !current.prefix;
     prefix.textContent = current.prefix || "";
-    install.hidden = !current.runtime;
+    autoLabel.hidden = install.hidden = !current.runtime;
     explain.textContent = current.runtime
       ? "Tutup game terlebih dahulu. Winetricks akan mengunduh dan memasang runtime Visual C++ di prefix ini."
       : "Runner ini tidak menyediakan Winetricks melalui Aether. Gunakan Wine atau UMU dengan GE-Proton atau UMU-Proton. Beralih keluarga runner dapat mengubah prefix.";
@@ -133,9 +195,10 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   manual.oninput = remember;
   select.onchange = remember;
   showRunners(previous);
-  card.append(options, manual, path, note, support, status);
+  const hud = overlayPanel(id, mangohud, hud_modes);
+  card.append(options, manual, path, note, support, hud.box, status);
   function busy(running) {
-    play.disabled = manual.disabled = files.disabled = select.disabled = install.disabled = running;
+    play.disabled = manual.disabled = files.disabled = select.disabled = auto.disabled = install.disabled = running;
   }
   install.onclick = async () => {
     busy(true);
@@ -146,7 +209,11 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
       track(id, { running: false, message: String(error) });
     }
   };
+  let launched = false;
+  let wasRunning = false;
   controls.set(id, ({ running, message }) => {
+    if (wasRunning && !running && launched) { launched = false; card.dispatchEvent(new Event("game-finished")); }
+    wasRunning = running;
     busy(running);
     play.textContent = running ? "Berjalan…" : "▶  Mainkan";
     status.textContent = message;
@@ -159,10 +226,22 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
     busy(true);
     status.textContent = "Menyiapkan game…";
     try {
-      const state = await window.__TAURI__.core.invoke("play", {
-        key: select.value,
-        manualPath: isManual() ? manual.value.trim() : null,
-      });
+      const args = {key: select.value, manualPath: isManual() ? manual.value.trim() : null};
+      const hintKey = "vc-hint:" + selected().prefix + ":" + (args.manualPath || selected().path);
+      let approveVc = false;
+      if (auto.checked && selected().runtime && !localStorage.getItem(hintKey)
+        && await window.__TAURI__.core.invoke("runtime_hint", args)) {
+        const dialog = document.querySelector("#runtimeDialog");
+        dialog.returnValue = "";
+        const decision = new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), {once:true}));
+        dialog.showModal();
+        const choice = await decision;
+        if (!choice) return track(id, {running:false, message:"Peluncuran dibatalkan."});
+        approveVc = choice === "yes";
+        if (!approveVc) localStorage.setItem(hintKey, "skip");
+      }
+      const state = await window.__TAURI__.core.invoke("play", {...args, ...hud.args(), autoRuntime:auto.checked, approveVc});
+      launched = state.running;
       track(id, state);
     } catch (error) {
       track(id, { running: false, message: String(error) });
@@ -188,6 +267,30 @@ function gameCard({ launch, title, steam_app_id, store, installation, result }) 
   const summary = element("summary", "");
   details.append(summary);
   card.append(details);
+  if (launch) {
+    savePanel(card, launch.id, result.locations || []);
+    const checked = [...new Set([...(launch.save_checks || []), ...launch.choices.filter(c => c.prefix).map(c => c.prefix + "/drive_c/users")])];
+    if (checked.length) {
+      details.append(element("p", "Lokasi yang diperiksa", "detail"));
+      for (const directory of checked) details.append(element("code", directory, "play-path"));
+    }
+    if (result.state !== "ready" && launch.save_checks?.length && !launch.id.startsWith("steam-")) {
+      card.addEventListener("game-finished", () => {
+        if (card.isConnected && !button.disabled && !document.querySelector("dialog[open]")) void scan();
+      }, {once:true});
+    }
+    if (result.state !== "ready" && checked.length) {
+      details.append(element("p", "Setelah progres tersimpan, tutup game lalu periksa lagi.", "detail"));
+      const retry = element("button", "Cari ulang save", "runtime");
+      retry.onclick = async () => {
+        retry.disabled = true;
+        await scan();
+        document.getElementById(card.id)?.scrollIntoView({block:"nearest"});
+      };
+      details.append(retry);
+    }
+    card.id = "game-" + launch.id;
+  }
   if (result.state !== "ready") {
     const [label, description] = messages[result.state];
     summary.append(element("span", label, `status ${result.state}`));
@@ -203,7 +306,7 @@ function gameCard({ launch, title, steam_app_id, store, installation, result }) 
   list.className = "locations";
   for (const location of result.locations) {
     const item = document.createElement("li");
-    const source = { steam_cloud: "Data Steam Cloud", candidate: "Perlu diverifikasi", game_rule: "Folder save" };
+    const source = { manifest: "Ludusavi Manifest", steam_cloud: "Data Steam Cloud", candidate: "Perlu diverifikasi", game_rule: "Folder save" };
     const label = location.profile ? `Profil ${location.profile} · ${source[location.source]}` : source[location.source];
     item.append(element("span", label));
     item.append(element("code", location.directory));
@@ -225,6 +328,7 @@ async function scan() {
     }
     const { supported, games } = await invoke("scan_save_locations");
     controls.clear();
+    resetSaves();
     results.replaceChildren(...games.map(gameCard));
     if (controls.size) void refreshSessions();
     if (!supported) {
@@ -267,8 +371,12 @@ async function setupUpdates() {
     install.hidden = later.hidden = true;
     status.textContent = "Memeriksa dan mengunduh update jika tersedia…";
     try {
-      pending = await api.core.invoke("check_update", { channel: channel.value, manual });
-      status.textContent = pending ? "Versi " + pending + " siap dipasang." : "Tidak ada versi lebih baru di kanal ini.";
+      const report = await api.core.invoke("check_update", { channel: channel.value, manual });
+      pending = report.available;
+      const date = new Date(report.checked_at * 1000).toLocaleString("id-ID");
+      const info = report.server === "0.0.0" ? "Kanal kosong" : "Server " + report.server;
+      status.textContent = info + " · " + date + (report.cached ? " (cache)" : "") +
+        (report.fallback_failed ? " · API cadangan gagal" : "") + " · " + (pending ? "Versi " + pending + " siap dipasang." : "Tidak ada versi lebih baru di kanal ini.");
       install.hidden = later.hidden = !pending;
     } catch (error) {
       status.textContent = "Update belum tersedia. " + String(error);
@@ -296,6 +404,7 @@ async function setupUpdates() {
     }
   };
   void refresh(false);
-  setInterval(() => refresh(false), 12 * 60 * 60 * 1000);
+  setInterval(() => refresh(false), 6 * 60 * 60 * 1000);
 }
 void setupUpdates();
+void setupSaves();

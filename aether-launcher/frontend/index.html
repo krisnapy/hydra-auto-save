@@ -35,8 +35,67 @@
         <button id="later" hidden>Nanti</button>
         <button id="install" hidden>Pasang dan mulai ulang</button>
       </section>
+      <details id="saveSettings" class="game" hidden>
+        <summary>Pengaturan save · Lokal dan OneDrive</summary>
+        <div class="save-body">
+          <strong>Backup lokal</strong>
+          <code class="play-path" id="backupPath"></code>
+          <p>Jika folder diganti, backup lama tetap di tempatnya. Pilihan otomatis dan antrean unggahan direset.</p>
+          <div class="save-row"><button id="choose">Pilih folder</button></div>
+          <strong>OneDrive</strong>
+          <p id="driveState"></p>
+          <div class="save-row"><button id="connect">Hubungkan OneDrive</button></div>
+          <div id="login" hidden>
+            <code id="loginUrl"></code>
+            <strong id="deviceCode"></strong>
+            <div class="save-row"><button id="openLogin">Buka login Microsoft</button><button id="cancelLogin">Batalkan</button></div>
+          </div>
+          <p role="status" id="settingsStatus"></p>
+        </div>
+      </details>
+      <dialog id="runtimeDialog" class="game">
+        <form method="dialog" class="save-body">
+          <h2>Pasang Visual C++ sebelum bermain?</h2>
+          <p>Folder game menunjukkan kemungkinan kebutuhan Visual C++ 2015–2022. Aether belum bisa memastikan. Anda juga bisa memasangnya nanti melalui Prefix dan komponen Windows.</p>
+          <div class="save-row"><button value="yes">Pasang dan mainkan</button><button value="skip" autofocus>Lewati dan mainkan</button></div>
+        </form>
+      </dialog>
+      <dialog id="restoreDialog" class="game">
+        <form method="dialog" class="save-body">
+          <h2>Pulihkan save?</h2>
+          <code id="restoreTarget" class="play-path"></code>
+          <p>Tutup game terlebih dahulu. Aether akan membuat salinan pengaman lokal lalu mengganti file dengan nama yang sama. File lain tetap ada.</p>
+          <div class="save-row"><button value="no" autofocus>Batal</button><button value="yes">Pulihkan di sini</button></div>
+        </form>
+      </dialog>
       <p id="feedback" role="status"></p>
       <section id="results" aria-label="Hasil deteksi" aria-busy="true"></section>
+      <details><summary>Data lokasi save · Ludusavi Manifest</summary>
+        <p>Linux memeriksa pembaruan data setiap hari. Klik Periksa ulang untuk memindai dengan data terbaru. Sumber data dari PCGamingWiki dan Steam melalui Ludusavi Manifest.</p>
+        <pre style="white-space:pre-wrap">MIT License
+
+Copyright (c) 2020 Matthew T. Kennerly (mtkennerly)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+</pre>
+      </details>
     </main>
   </body>
 </html>

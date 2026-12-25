@@ -70,3 +70,17 @@ button:disabled { opacity: .65; cursor: wait; }
 
 .runtime { margin-top: 12px; background: #302e50; color: var(--primary); }
 .runtime:hover { background: #403c66; }
+
+#saveSettings { margin-top: 12px; }
+#saveSettings summary, .save-panel summary, .save-body a { color: var(--primary); font-weight: 600; }
+.save-body { display:grid; gap: 10px; margin-top: 12px; min-width: 0; overflow-wrap: anywhere; }
+.save-body strong { font-size:14px; margin-top:8px; }
+.save-body .play-path { margin:0; }
+.save-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.save-body button { font-size:13px; white-space:normal; max-width:100%; }
+.save-body button:not(:first-child), #restoreDialog button[value=no] { color:var(--primary); background:#302e50; }
+.save-body select { min-width:0; max-width:100%; background:#111319; color:inherit; padding:9px; border:1px solid var(--border); border-radius:8px; }
+#deviceCode { display:block; user-select:text; font-size:22px; letter-spacing:2px; margin:10px 0; }
+dialog.game { color:#eee; max-width:min(510px,90vw); margin:auto; }
+dialog.game::backdrop { background:#070810ac; }
+.game details label:not([hidden]) { display:block; margin:10px 0; font-size:13px; }
