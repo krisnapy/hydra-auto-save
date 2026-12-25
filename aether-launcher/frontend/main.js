@@ -33,55 +33,116 @@ async function refreshSessions() {
   }
 }
 
-function launchControls(card, heading, { id, choices, needs_runner }) {
+function launchControls(card, heading, { id, choices, needs_runner, unavailable = [] }, installation) {
   const status = element("p", "", "play-state");
   status.setAttribute("role", "status");
   if (!choices.length) {
     status.textContent = needs_runner
       ? "Pasang umu-launcher atau Wine, lalu periksa ulang. UMU dapat mengunduh Proton saat pertama digunakan."
       : "File game belum ditemukan. Periksa isi folder dan akses partisi.";
+    for (const file of unavailable) card.append(element("code", file, "play-path"));
     card.append(status);
     return;
   }
   const play = element("button", "▶  Mainkan", "play");
   heading.append(play);
   const pref = "launch:" + id;
-  const select = document.createElement("select");
-  select.setAttribute("aria-label", "File game dan runner");
-  for (const { key, executable, runner } of choices) {
-    const option = element("option", [executable, runner].filter(Boolean).join(" · "));
-    option.value = key;
-    select.append(option);
-  }
-  const previous = localStorage.getItem(pref);
-  if (choices.some(c => c.key === previous)) select.value = previous;
+  const saved = localStorage.getItem(pref);
+  const previous = choices.find(c => c.key === saved) ?? choices[0];
   const options = element("div", "", "play-options");
-  if (choices.length > 1) options.append(select);
-  else if (choices[0].executable) options.append(element("code", select.selectedOptions[0].textContent));
+  const path = element("code", "", "play-path");
   const note = element("p", "");
-  function updateNote() {
-    note.textContent = choices[select.selectedIndex].runner === "UMU · Proton otomatis"
+  function field(label) {
+    const wrapper = element("label", label);
+    const input = document.createElement("select");
+    input.setAttribute("aria-label", label);
+    wrapper.append(input);
+    options.append(wrapper);
+    return input;
+  }
+  function option(label, value) {
+    const node = element("option", label);
+    node.value = value;
+    return node;
+  }
+  const files = field("Executable");
+  const select = field("Runner");
+  const unique = new Map(choices.map(c => [c.executable, c.bytes]));
+  for (const [file, bytes] of unique) {
+    const size = bytes >= 1048576
+      ? (bytes / 1048576).toFixed(1) + " MiB"
+      : (bytes / 1024).toFixed(1) + " KiB";
+    const hint = file === choices[0].executable ? "Disarankan · " : "";
+    files.append(option(hint + file + (bytes ? " · " + size : ""), file));
+  }
+  const manual = document.createElement("input");
+  manual.type = "text";
+  manual.placeholder = "Path lengkap atau relatif terhadap folder game";
+  manual.setAttribute("aria-label", "Path executable manual");
+  manual.spellcheck = false;
+  manual.autocomplete = "off";
+  const custom = "manual:" + id;
+  const isManual = () => files.value === ":manual:";
+  if (previous.executable) files.append(option("Masukkan path manual…", ":manual:"));
+  manual.value = localStorage.getItem(custom) || "";
+  files.value = previous.executable && saved === previous.key && manual.value ? ":manual:" : previous.executable;
+  options.hidden = !previous.executable;
+  const selected = () => choices.find(c => c.key === select.value);
+  function describe() {
+    const current = selected();
+    manual.hidden = !isManual();
+    const value = manual.value.trim();
+    path.textContent = !isManual() ? current.path
+      : !value ? "Masukkan path file di dalam folder game."
+      : value.startsWith("/") ? value : installation + "/" + value;
+    note.textContent = current.runner === "UMU · Proton otomatis"
       ? "UMU dapat mengunduh Proton saat pertama digunakan." : "";
   }
-  select.onchange = () => {
+  function showRunners(preferred) {
+    const available = isManual()
+      ? [...new Map(choices.map(c => [c.runner, c])).values()]
+      : choices.filter(c => c.executable === files.value);
+    select.replaceChildren(...available.map(c => option(c.runner, c.key)));
+    select.value = (available.find(c => c.key === preferred.key)
+      ?? available.find(c => c.runner === preferred.runner) ?? available[0]).key;
+    describe();
+  }
+  function remember() {
     localStorage.setItem(pref, select.value);
-    updateNote();
+    localStorage.setItem(custom, isManual() ? manual.value.trim() : "");
+    status.textContent = "";
+    describe();
+  }
+  files.onchange = () => {
+    if (isManual() && !manual.value) manual.value = selected().path;
+    showRunners(selected());
+    remember();
+    if (isManual()) manual.focus();
   };
-  updateNote();
-  card.append(options, note, status);
+  manual.oninput = remember;
+  select.onchange = remember;
+  showRunners(previous);
+  card.append(options, manual, path, note, status);
   controls.set(id, ({ running, message }) => {
-    play.disabled = select.disabled = running;
+    play.disabled = manual.disabled = files.disabled = select.disabled = running;
     play.textContent = running ? "Berjalan…" : "▶  Mainkan";
     status.textContent = message;
   });
   play.onclick = async () => {
-    play.disabled = select.disabled = true;
+    if (isManual() && !manual.value.trim()) {
+      manual.focus();
+      return;
+    }
+    play.disabled = manual.disabled = files.disabled = select.disabled = true;
     status.textContent = "Menyiapkan game…";
     try {
-      track(id, await window.__TAURI__.core.invoke("play", { key: select.value }));
+      const state = await window.__TAURI__.core.invoke("play", {
+        key: select.value,
+        manualPath: isManual() ? manual.value.trim() : null,
+      });
+      track(id, state);
     } catch (error) {
       track(id, { running: false, message: String(error) });
-      void refreshSessions();
     }
   };
 }
@@ -99,7 +160,7 @@ function gameCard({ launch, title, steam_app_id, store, installation, result }) 
     card.append(path);
   }
 
-  if (launch) launchControls(card, heading, launch);
+  if (launch) launchControls(card, heading, launch, installation);
   const details = document.createElement("details");
   const summary = element("summary", "");
   details.append(summary);

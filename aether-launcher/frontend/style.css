@@ -60,3 +60,10 @@ button:disabled { opacity: .65; cursor: wait; }
 .game details { margin-top: 18px; padding-top: 14px; border-top: 1px solid #33343b; }
 .game summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .game summary .status { white-space: normal; border: 0; }
+.play-options[hidden] { display: none; }
+.play-options { flex-wrap: wrap; gap: 12px; }
+.play-options label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; min-width: 0; flex: 1 1 200px; }
+.play-options label:first-child { flex-grow: 2; }
+.play-options select { width: 100%; min-width: 0; }
+.play-path:not(:empty) { display: block; overflow-wrap: anywhere; color: var(--primary); font-size: 13px; margin: 10px 0; user-select: text; }
+.game input[type="text"] { width: 100%; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: #111319; color: inherit; font: 13px monospace; }

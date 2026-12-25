@@ -1,4 +1,4 @@
-//! The webview selects a scanned target by ID. No command lines or paths cross into play().
+//! Launch scanned targets by ID. A manual override stays within the same installation.
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,12 +15,15 @@ pub struct Options {
     id: String,
     choices: Vec<Choice>,
     needs_runner: bool,
+    unavailable: Vec<String>,
 }
 
 #[derive(Serialize)]
 struct Choice {
     key: String,
     executable: String,
+    path: String,
+    bytes: u64,
     runner: String,
 }
 
@@ -37,6 +40,7 @@ enum Runner {
 struct Target {
     id: String,
     file: PathBuf,
+    root: PathBuf,
     runner: Runner,
     data: PathBuf,
 }
@@ -146,6 +150,7 @@ impl Catalog {
             Target {
                 id: id.clone(),
                 file: PathBuf::new(),
+                root: PathBuf::new(),
                 runner: Runner::Steam(app),
                 data: self.data.clone(),
             },
@@ -153,18 +158,35 @@ impl Catalog {
         Options {
             id: id.clone(),
             needs_runner: false,
+            unavailable: Vec::new(),
             choices: vec![Choice {
                 key: id,
                 executable: String::new(),
+                path: String::new(),
+                bytes: 0,
                 runner: "Steam".into(),
             }],
         }
     }
 
     pub fn local(&mut self, root: &Path, files: Vec<PathBuf>) -> Options {
-        let id = digest(root.as_os_str().as_encoded_bytes());
+        let mut id = digest(root.as_os_str().as_encoded_bytes());
+        // Preserve a single existing prefix from alpha.6 when normalizing DX folders.
+        let prefixes = self.data.join("prefixes");
+        if !prefixes.join(&id).exists() {
+            let old: BTreeSet<_> = files
+                .iter()
+                .filter_map(|f| f.parent())
+                .filter(|p| p.starts_with(root) && *p != root)
+                .map(|p| digest(p.as_os_str().as_encoded_bytes()))
+                .filter(|key| prefixes.join(key).is_dir())
+                .collect();
+            if old.len() == 1 {
+                id = old.into_iter().next().unwrap();
+            }
+        }
         let mut choices = Vec::new();
-        let needs_runner = !files.is_empty() && self.runners.is_empty();
+        let mut unavailable = Vec::new();
         for file in files {
             if !file.is_absolute()
                 || file.canonicalize().as_ref().ok() != Some(&file)
@@ -181,6 +203,10 @@ impl Catalog {
             } else {
                 &native
             };
+            if runners.is_empty() {
+                unavailable.push(file.to_string_lossy().into_owned());
+            }
+            let bytes = file.metadata().map_or(0, |m| m.len());
             for (label, runner) in runners {
                 let key = digest(format!("{id}:{file:?}:{runner:?}").as_bytes());
                 self.targets.insert(
@@ -188,13 +214,20 @@ impl Catalog {
                     Target {
                         id: id.clone(),
                         file: file.clone(),
+                        root: root.to_owned(),
                         runner: runner.clone(),
                         data: self.data.clone(),
                     },
                 );
                 choices.push(Choice {
                     key,
-                    executable: file.file_name().unwrap().to_string_lossy().into_owned(),
+                    executable: file
+                        .strip_prefix(root)
+                        .unwrap_or(&file)
+                        .to_string_lossy()
+                        .into_owned(),
+                    path: file.to_string_lossy().into_owned(),
+                    bytes,
                     runner: label.clone(),
                 });
             }
@@ -202,12 +235,51 @@ impl Catalog {
         Options {
             id,
             choices,
-            needs_runner,
+            needs_runner: !unavailable.is_empty(),
+            unavailable,
         }
     }
 }
 
 impl Target {
+    fn set_manual(&mut self, input: &str) -> Result<(), String> {
+        use std::io::Read;
+        use std::path::Component;
+        if self.root.as_os_str().is_empty() || matches!(self.runner, Runner::Steam(_)) {
+            return Err("Game Steam memakai launcher Steam.".into());
+        }
+        let path = self.root.join(input.trim());
+        if path.components().any(|c| matches!(c, Component::ParentDir))
+            || !path.starts_with(&self.root)
+            || path.canonicalize().as_ref().ok() != Some(&path)
+            || !path.is_file()
+        {
+            return Err(
+                "Pilih file yang ada di dalam folder game. Symlink dan .. tidak diizinkan.".into(),
+            );
+        }
+        let name = path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if crate::standalone::helper(&name) {
+            return Err("Pilih executable game. File ini terdeteksi sebagai alat bantu.".into());
+        }
+        let mut magic = [0; 4];
+        fs::File::open(&path)
+            .and_then(|mut f| f.read_exact(&mut magic))
+            .map_err(|_| "File game tidak dapat dibaca.")?;
+        match self.runner {
+            Runner::Native if &magic == b"\x7fELF" => {}
+            Runner::Native => return Err("Runner Linux memerlukan executable ELF.".into()),
+            _ if name.ends_with(".exe") && &magic[..2] == b"MZ" => {}
+            _ => return Err("Pilih executable Windows (.exe) untuk runner ini.".into()),
+        }
+        self.file = path;
+        Ok(())
+    }
+
     fn command(&self) -> Result<Command, String> {
         let file = &self.file;
         if let Runner::Steam(app) = self.runner {
@@ -301,7 +373,7 @@ impl Target {
             message: if steam {
                 "Menghubungi Steam…"
             } else {
-                "Proses game aktif"
+                "Proses peluncuran aktif"
             }
             .into(),
         };
@@ -327,16 +399,21 @@ impl Target {
 }
 
 #[tauri::command]
-pub async fn play(key: String) -> Result<Session, String> {
-    let target = TARGETS
+pub async fn play(key: String, manual_path: Option<String>) -> Result<Session, String> {
+    let mut target = TARGETS
         .lock()
         .unwrap()
         .get(&key)
         .cloned()
         .ok_or("Periksa ulang pustaka game.")?;
-    tauri::async_runtime::spawn_blocking(move || target.start())
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(path) = manual_path {
+            target.set_manual(&path)?;
+        }
+        target.start()
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -405,12 +482,82 @@ mod tests {
     }
 
     #[test]
+    fn relative_choices_keep_exact_paths_and_existing_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().canonicalize().unwrap();
+        let root = data.join("The Witcher 3 - Remastered");
+        let dx12 = root.join("bin/x64_dx12");
+        let legacy = digest(dx12.as_os_str().as_encoded_bytes());
+        fs::create_dir_all(data.join("prefixes").join(&legacy)).unwrap();
+        let files = [dx12, root.join("bin/x64")].map(|dir| {
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("witcher3.exe");
+            fs::write(&path, b"fixture").unwrap();
+            path
+        });
+        let mut catalog = Catalog {
+            data,
+            runners: vec![],
+            targets: Targets::new(),
+        };
+        let unavailable = catalog.local(&root, files.to_vec());
+        assert!(unavailable.needs_runner);
+        assert_eq!(unavailable.unavailable.len(), 2);
+        catalog
+            .runners
+            .push(("Wine".into(), Runner::Wine("/usr/bin/wine".into())));
+        let options = catalog.local(&root, files.to_vec());
+        assert_eq!(options.id, legacy);
+        assert_ne!(options.choices[0].executable, options.choices[1].executable);
+        for (choice, file) in options.choices.iter().zip(files) {
+            assert_eq!(Path::new(&choice.path), file);
+            assert_eq!(catalog.targets[&choice.key].file, file);
+        }
+    }
+
+    #[test]
+    fn manual_selection_is_scoped_and_sets_cwd() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().canonicalize().unwrap();
+        let root = data.join("Phantom Blade Zero");
+        fs::create_dir_all(root.join("steam")).unwrap();
+        let mut target = Target {
+            id: "pbz".into(),
+            file: root.join("platform/steam/PBZ.exe"),
+            root: root.clone(),
+            runner: Runner::Wine("/usr/bin/wine".into()),
+            data: data.clone(),
+        };
+        let manual = root.join("steam/PBZ.exe");
+        fs::write(&manual, b"MZ00").unwrap();
+        fs::write(data.join("other.exe"), b"MZ00").unwrap();
+        fs::write(root.join("unins000.exe"), b"MZ00").unwrap();
+        fs::write(root.join("broken.exe"), b"text").unwrap();
+        symlink(&manual, root.join("alias.exe")).unwrap();
+        for path in [
+            "alias.exe",
+            "broken.exe",
+            "unins000.exe",
+            "missing.exe",
+            "../other.exe",
+            data.join("other.exe").to_str().unwrap(),
+        ] {
+            assert!(target.set_manual(path).is_err());
+        }
+        target.set_manual("steam/PBZ.exe").unwrap();
+        target.set_manual(manual.to_str().unwrap()).unwrap();
+        let cmd = target.command().unwrap();
+        assert_eq!(cmd.get_current_dir(), manual.parent());
+        assert_eq!(cmd.get_args().next(), Some(manual.as_os_str()));
+    }
+    #[test]
     fn native_permissions_and_proton_arguments() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().canonicalize().unwrap();
         let file = data.join("Game with spaces.x86_64");
         fs::write(&file, b"#!/bin/sh\nexit 0\n").unwrap();
         let mut target = Target {
+            root: data.clone(),
             id: "test".into(),
             file: file.clone(),
             runner: Runner::Native,

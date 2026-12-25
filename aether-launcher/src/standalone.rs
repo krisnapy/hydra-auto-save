@@ -41,6 +41,7 @@ fn ignored(s: &str) -> bool {
                 | "pfx"
                 | "redist"
                 | "__redist"
+                | "_redist"
                 | "_commonredist"
                 | "engine"
                 | "prerequisites"
@@ -55,7 +56,13 @@ fn ignored(s: &str) -> bool {
                 | "saved"
         )
 }
-fn helper(s: &str) -> bool {
+pub(crate) fn helper(s: &str) -> bool {
+    if matches!(
+        s,
+        "epicwebhelper.exe" | "checkenv.exe" | "8za_v2.exe" | "quicksfv.exe" | "dxwebsetup.exe"
+    ) {
+        return true;
+    }
     [
         "unins",
         "uninst",
@@ -133,6 +140,9 @@ fn product_name(path: &Path) -> Option<String> {
                 | "unity player"
                 | "game"
                 | "launcher"
+                | "json.net"
+                | "newtonsoft.json"
+                | "microsoft .net"
                 | "bootstrap_packagedgame"
         ))
     .then(|| title.to_owned())
@@ -146,6 +156,14 @@ fn game_root<'a>(dir: &'a Path, base: &Path) -> &'a Path {
             "win64"
                 | "win32"
                 | "x64"
+                | "x64_dx12"
+                | "x64_dx11"
+                | "x64_dx10"
+                | "dx11"
+                | "dx12"
+                | "vulkan"
+                | "d3d11"
+                | "d3d12"
                 | "x86"
                 | "bin"
                 | "binaries"
@@ -156,6 +174,7 @@ fn game_root<'a>(dir: &'a Path, base: &Path) -> &'a Path {
                 | "steam"
                 | "platform"
                 | "x86_64"
+                | "launcher"
         )
     {
         let Some(parent) = root.parent() else { break };
@@ -164,8 +183,20 @@ fn game_root<'a>(dir: &'a Path, base: &Path) -> &'a Path {
         }
         root = parent;
     }
-    if dir != root && root != base && root.parent().is_some_and(|p| p.join("Engine").is_dir()) {
-        return root.parent().unwrap();
+    if dir != root && root != base {
+        if let Some(parent) = root.parent() {
+            if parent.join("Engine").is_dir()
+                || (parent != base
+                    && parent.join("platform/steam").is_dir()
+                    && dir.strip_prefix(root).is_ok_and(|path| {
+                        path.components()
+                            .next()
+                            .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("binaries"))
+                    }))
+            {
+                return parent;
+            }
+        }
     }
     root
 }
@@ -200,8 +231,37 @@ fn game_folder(s: &str) -> bool {
     )
 }
 
+#[cfg(unix)]
+fn rank(root: &Path, file: &Path) -> (bool, bool, bool, usize) {
+    let stem = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let folder = name(root).to_lowercase();
+    let initials: String = folder
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .collect();
+    let compact = folder.replace([' ', '-', '_'], "");
+    let game_like = stem.replace([' ', '-', '_'], "") == compact
+        || (initials.len() >= 2 && initials == stem)
+        || stem.ends_with("-shipping");
+    let at_root = file.parent() == Some(root);
+    (
+        !game_like,
+        !at_root,
+        !stem.ends_with("-shipping"),
+        file.components().count(),
+    )
+}
+
 pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
     let mut found = BTreeMap::new();
+    // Keep alternatives only inside a recognized install, even when its
+    // bootstrapper and game binary live in different directories.
+    #[cfg(unix)]
+    let mut alternatives: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for base in roots {
         if !base.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             continue;
@@ -305,6 +365,18 @@ pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
                 && dir
                     .parent()
                     .is_some_and(|p| name(p).eq_ignore_ascii_case("platform"));
+            #[cfg(unix)]
+            if !binaries.is_empty() {
+                let root = game_root(&dir, &base);
+                if root != base && !game_folder(&name(root).to_ascii_lowercase()) {
+                    alternatives.entry(root.to_owned()).or_default().extend(
+                        binaries
+                            .iter()
+                            .filter(|(s, _, _)| s.ends_with(".exe"))
+                            .map(|(_, p, _)| p.clone()),
+                    );
+                }
+            }
             let mut matches = binaries.iter().filter(|(s, path, native)| {
                 let stem = s.rsplit_once('.').map_or(s.as_str(), |(stem, _)| stem);
                 let same_name = name(&dir)
@@ -347,21 +419,33 @@ pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
                     name(root).to_owned()
                 });
                 if !title.is_empty() {
-                    found.entry(root.to_owned()).or_insert_with(|| Game {
+                    let game = found.entry(root.to_owned()).or_insert_with(|| Game {
                         title,
                         root: root.to_owned(),
                         app_id: app_id(root, &dir),
                         #[cfg(unix)]
-                        executables: executable
-                            .into_iter()
-                            .chain(matches)
-                            .map(|(_, path, _)| path.clone())
-                            .collect(),
+                        executables: Vec::new(),
                         bin: dir.clone(),
                     });
+                    if game.app_id.is_none() {
+                        game.app_id = app_id(root, &dir);
+                    }
+                    #[cfg(unix)]
+                    game.executables.extend(
+                        executable
+                            .into_iter()
+                            .chain(matches)
+                            .map(|(_, p, _)| p.clone()),
+                    );
                 }
                 if dir != base {
-                    continue;
+                    // Still inspect platform and engine launch directories. Avoid asset trees.
+                    children.retain(|(p, _, _)| {
+                        game_root(p, &base) != p
+                            || engine
+                            || p.join("Binaries").is_dir()
+                            || matches!(name(p).to_ascii_lowercase().as_str(), "launcher" | "game")
+                    });
                 }
             }
             for child in children {
@@ -372,6 +456,15 @@ pub fn scan(roots: impl IntoIterator<Item = PathBuf>) -> Vec<Game> {
                 }
             }
         }
+    }
+    #[cfg(unix)]
+    for game in found.values_mut() {
+        if let Some(files) = alternatives.remove(&game.root) {
+            game.executables.extend(files);
+        }
+        game.executables.sort();
+        game.executables.dedup();
+        game.executables.sort_by_cached_key(|p| rank(&game.root, p));
     }
     found.into_values().collect()
 }
@@ -441,6 +534,98 @@ mod tests {
         let mut titles = games.iter().map(|g| g.title.as_str()).collect::<Vec<_>>();
         titles.sort();
         assert_eq!(titles, ["Aster", "Blue Lake", "Dusk", "Fantasy", "Puzzle"]);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn titles_and_alternative_executables_on_mounted_disks() {
+        let f = Fixture::new();
+        let games = f.0.join("Games");
+        files(
+            &games,
+            &[
+                "Grand Theft Auto VI/steam_api64.dll",
+                "The Witcher 3 - Remastered/bin/x64_dx12/witcher3.exe",
+                "The Witcher 3 - Remastered/bin/x64_dx12/steam_api64.dll",
+                "The Witcher 3 - Remastered/bin/x64/witcher3.exe",
+                "Phantom Blade Zero/PBZ.exe",
+                "Phantom Blade Zero/Engine/ignored.exe",
+                "Phantom Blade Zero/platform/steam/PBZ.exe",
+                "Phantom Blade Zero/platform/steam/steam_api64.dll",
+                "Phantom Blade Zero/PBZ/Binaries/Win64/PBZ-Win64-Shipping.exe",
+                "Phantom Blade Zero/Setup.exe",
+            ],
+        );
+        let mut pe = b"MZ\0\0\0\0\x09\0\x01\0".to_vec();
+        pe.extend("ProductName\0".encode_utf16().flat_map(u16::to_le_bytes));
+        pe.extend([0, 0]);
+        pe.extend("Json.NET\0".encode_utf16().flat_map(u16::to_le_bytes));
+        fs::write(games.join("Grand Theft Auto VI/Game.exe"), pe).unwrap();
+        let found = scan([games]);
+        assert_eq!(
+            found.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(),
+            [
+                "Grand Theft Auto VI",
+                "Phantom Blade Zero",
+                "The Witcher 3 - Remastered"
+            ]
+        );
+        let pbz = &found[1];
+        assert_eq!(pbz.executables.len(), 3);
+        assert_eq!(pbz.executables[0], pbz.root.join("PBZ.exe"));
+        assert!(pbz
+            .executables
+            .contains(&pbz.root.join("platform/steam/PBZ.exe")));
+        assert_eq!(found[2].executables.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn platform_and_shipping_without_engine() {
+        let f = Fixture::new();
+        files(
+            &f.0,
+            &[
+                "Neon Moon/platform/steam/NM.exe",
+                "Neon Moon/platform/steam/steam_api64.dll",
+                "Neon Moon/NM/Binaries/Win64/NM-Win64-Shipping.exe",
+                "Neon Moon/Tools/Update.exe",
+            ],
+        );
+        let games = scan([f.0.clone()]);
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].title, "Neon Moon");
+        assert_eq!(games[0].executables.len(), 2);
+        assert!(games[0].executables[0].ends_with("NM-Win64-Shipping.exe"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn two_pbz_entries_without_installers_or_tools() {
+        let f = Fixture::new();
+        let root = f.0.join("Phantom Blade Zero");
+        files(
+            &root,
+            &[
+                "Engine/Binaries/Win64/EpicWebHelper.exe",
+                "platform/steam/PBZ.exe",
+                "platform/steam/steam_api64.dll",
+                "ProjectPBZ/Binaries/Win64/8za_v2.exe",
+                "ProjectPBZ/Binaries/Win64/CheckEnv.exe",
+                "ProjectPBZ/Binaries/Win64/crashpad_handler.exe",
+                "steam/PBZ.exe",
+                "unins000.exe",
+                "_Redist/dxwebsetup.exe",
+                "_Redist/QuickSFV.EXE",
+            ],
+        );
+        let games = scan([f.0.clone()]);
+        assert_eq!(games.len(), 1);
+        assert_eq!(
+            games[0].executables,
+            [
+                root.join("steam/PBZ.exe"),
+                root.join("platform/steam/PBZ.exe")
+            ]
+        );
     }
     #[test]
     fn metadata_and_numeric_id_from_nested_executable() {

@@ -44,10 +44,12 @@ Aether mencocokkan executable dengan penanda Steam, GOG, Unity, Unreal dan beber
 
 ## Menjalankan game di Linux (alpha.6)
 
-Pilih **Mainkan** di Pustaka game. Periksa nama file dan folder sebelum menjalankan game lokal. Pilihan file dan runner tersimpan per instalasi. Deteksi save tidak memblokir peluncuran.
+Di Pustaka game, periksa **Executable** dan **Runner** sebelum memilih **Mainkan**. Untuk game lokal, menu menampilkan path relatif dan ukuran file. Label **Disarankan** adalah perkiraan dari nama dan struktur folder. Periksa path lengkap di bawah menu, khususnya jika nama file sama.
+
+Pilih **Masukkan path manual…** untuk memasukkan path absolut atau relatif terhadap folder instalasi, tanpa tanda kutip atau argumen. Contoh path relatif adalah `bin/x64_dx12/witcher3.exe`. Pilih runner yang sesuai. Aether memeriksa file saat peluncuran dan menolak symlink, path di luar instalasi, serta file bantu yang dikenali. Pilihan file dan runner tersimpan per instalasi. Deteksi save tidak memblokir peluncuran.
 
 - Game terdaftar di Steam memakai handler `steam://` melalui `xdg-open`. Atur Proton di Steam. Aether hanya mengonfirmasi pengiriman permintaan.
 - Game Linux lokal perlu izin eksekusi dan partisi yang mengizinkan eksekusi.
 - Untuk game lokal Windows, pasang `umu-launcher` atau Wine lalu pilih **Periksa ulang**. UMU otomatis dapat mengunduh Proton. Versi Proton lokal dari pustaka Steam terdaftar dan compatibilitytools.d juga dapat dipilih. Tanpa UMU, Proton langsung memerlukan instalasi Steam lokal.
-- Contoh uji di CachyOS — pasang partisi DATA, pilih `PBZ.exe` dengan UMU, lalu pilih **Mainkan**. Periksa apakah menu utama muncul dan status berubah setelah keluar. Proses peluncur perantara dapat berakhir sebelum game ditutup.
+- Contoh uji di CachyOS — pasang partisi DATA, periksa perbedaan `steam/PBZ.exe` dan `platform/steam/PBZ.exe`, pilih executable yang sesuai dengan shortcut game dan pilih UMU, lalu pilih **Mainkan**. Periksa apakah menu utama muncul dan status berubah setelah keluar. Proses peluncur perantara dapat berakhir sebelum game ditutup.
 - Prefix terpisah per game dan keluarga runner di `$XDG_DATA_HOME/aether-launcher/prefixes`. Berpindah keluarga runner bisa mengubah data lokal yang terlihat. Log stderr terakhir di `$XDG_DATA_HOME/aether-launcher/logs`. Nilai bawaan XDG_DATA_HOME adalah `~/.local/share`.
