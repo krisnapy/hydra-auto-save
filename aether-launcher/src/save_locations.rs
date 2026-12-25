@@ -1,11 +1,30 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    GameRule,
+    SteamCloud,
+    Candidate,
+}
+
+#[derive(Default)]
+pub struct Folders {
+    pub documents: Option<PathBuf>,
+    pub roaming: Option<PathBuf>,
+    pub local: Option<PathBuf>,
+    pub local_low: Option<PathBuf>,
+    pub saved_games: Option<PathBuf>,
+    pub program_data: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct SaveLocation {
     pub profile: Option<String>,
     pub directory: PathBuf,
+    pub source: Source,
 }
 
 pub fn witcher_locations(documents: &Path) -> io::Result<Vec<SaveLocation>> {
@@ -14,6 +33,7 @@ pub fn witcher_locations(documents: &Path) -> io::Result<Vec<SaveLocation>> {
         Ok(metadata) if metadata.is_dir() => Ok(vec![SaveLocation {
             profile: None,
             directory,
+            source: Source::GameRule,
         }]),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -48,6 +68,7 @@ pub fn elden_ring_locations(roaming: &Path) -> io::Result<Vec<SaveLocation>> {
             locations.push(SaveLocation {
                 profile: Some(profile.to_owned()),
                 directory: candidate.path(),
+                source: Source::GameRule,
             });
         }
     }
@@ -63,20 +84,142 @@ fn is_regular_save(path: &Path) -> io::Result<bool> {
     }
 }
 
+pub fn relative_path(value: &str) -> Option<PathBuf> {
+    let mut path = PathBuf::new();
+    for component in value.split(['/', '\\']) {
+        if component.is_empty()
+            || component.ends_with(['.', ' '])
+            || component
+                .chars()
+                .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+        {
+            return None;
+        }
+        path.push(component);
+    }
+    Some(path)
+}
+
+pub fn inside(root: &Path, path: &Path) -> bool {
+    match (root.canonicalize(), path.canonicalize()) {
+        (Ok(root), Ok(path)) => path.starts_with(root),
+        _ => false,
+    }
+}
+
+pub fn candidate_locations(title: &str, install: &Path, folders: &Folders) -> Vec<SaveLocation> {
+    let mut locations = BTreeMap::new();
+    let display_name = title.replace(['™', '®'], "");
+    let names = [
+        Some(display_name.trim()),
+        install.file_name().and_then(|name| name.to_str()),
+    ];
+    let names = names
+        .into_iter()
+        .flatten()
+        .filter_map(|name| relative_path(name).filter(|path| path.components().count() == 1))
+        .collect::<BTreeSet<_>>();
+    for root in [
+        &folders.documents,
+        &folders.roaming,
+        &folders.local,
+        &folders.local_low,
+        &folders.saved_games,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for name in &names {
+            inspect_candidate(root, &root.join(name), true, &mut locations);
+            if Some(root) == folders.documents.as_ref() {
+                inspect_candidate(
+                    root,
+                    &root.join("My Games").join(name),
+                    true,
+                    &mut locations,
+                );
+            }
+        }
+    }
+    // Unity often uses LocalLow/<publisher>/<game>. List only one level of
+    // publishers and check for an exact game folder under each.
+    if let Some(root) = &folders.local_low {
+        if let Ok(publishers) = fs::read_dir(root) {
+            for publisher in publishers.flatten() {
+                if publisher.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    for name in &names {
+                        inspect_candidate(root, &publisher.path().join(name), true, &mut locations);
+                    }
+                }
+            }
+        }
+    }
+    inspect_candidate(install, install, false, &mut locations);
+    locations
+        .into_values()
+        .map(|directory| SaveLocation {
+            profile: None,
+            directory,
+            source: Source::Candidate,
+        })
+        .collect()
+}
+
+fn inspect_candidate(
+    root: &Path,
+    game_directory: &Path,
+    scan_root: bool,
+    locations: &mut BTreeMap<PathBuf, PathBuf>,
+) {
+    let mut directories = vec!["save", "saves", "gamesaves", "SaveGames", "Saved/SaveGames"];
+    if scan_root {
+        directories.push("");
+    }
+    for subdirectory in directories {
+        let directory = game_directory.join(subdirectory);
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        if inside(root, &directory)
+            && entries.flatten().any(|file| {
+                file.path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "sav" | "save" | "savegame" | "sl2" | "ess" | "fos"
+                        )
+                    })
+                    && is_regular_save(&file.path()).unwrap_or(false)
+            })
+        {
+            // Canonicalization also deduplicates differently cased Windows folder names.
+            if let Ok(canonical) = directory.canonicalize() {
+                locations.entry(canonical).or_insert(directory);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    struct Fixture(PathBuf);
+    pub(crate) struct Fixture(pub PathBuf);
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!("aether-{}-{stamp}", std::process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("aether-{}-{stamp}-{sequence}", std::process::id()));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -86,6 +229,30 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn discovers_candidate_from_title_and_save_pattern_without_game_rule() {
+        let fixture = Fixture::new();
+        let install = fixture.0.join("Installed/SpaceQuest9");
+        let local = fixture.0.join("Local");
+        let saves = local.join("SpaceQuest9/Saved/SaveGames");
+        let unrelated = local.join("Other Game/Saved/SaveGames");
+        fs::create_dir_all(&saves).unwrap();
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::create_dir_all(&install).unwrap();
+        fs::write(unrelated.join("slot.sav"), b"unrelated").unwrap();
+        fs::write(saves.join("config.ini"), b"config only").unwrap();
+        let folders = Folders {
+            local: Some(local),
+            ..Folders::default()
+        };
+        assert!(candidate_locations("Space Quest 9", &install, &folders).is_empty());
+        fs::write(saves.join("slot.sav"), b"save").unwrap();
+        let found = candidate_locations("Space Quest 9", &install, &folders);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].directory, saves);
+        assert_eq!(found[0].source, Source::Candidate);
     }
 
     #[test]
@@ -102,7 +269,8 @@ mod tests {
             witcher_locations(&documents).unwrap(),
             vec![SaveLocation {
                 profile: None,
-                directory
+                directory,
+                source: Source::GameRule
             }]
         );
     }

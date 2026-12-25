@@ -1,0 +1,14 @@
+pkgname=aether-launcher
+pkgver=2.0.0_alpha.2
+pkgrel=1
+pkgdesc="Desktop game library and save discovery for Steam and Proton"
+arch=('x86_64')
+depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'xdg-utils')
+options=('!strip' '!debug')
+
+# CI stages the release executable and icon alongside this recipe.
+package() {
+  install -Dm755 "$startdir/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$startdir/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 "$startdir/icon.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/$pkgname.png"
+}

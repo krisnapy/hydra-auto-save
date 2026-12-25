@@ -11,15 +11,15 @@ function element(tag, text, className) {
 
 const messages = {
   waiting_for_save: ["Menunggu save pertama", "Buka game, buat save, lalu periksa ulang."],
-  unsupported: ["Khusus Windows", "Deteksi save untuk game ini tersedia di Windows."],
+  unknown: ["Lokasi save belum ditemukan", "Jika game baru dipasang, buat save pertama lalu periksa ulang."],
   error: ["Folder gagal diperiksa", ""],
 };
 
-function gameCard({ title, steam_app_id, result }) {
+function gameCard({ title, steam_app_id, store, result }) {
   const card = element("article", "", "game");
   const heading = element("div", "", "game-heading");
   const identity = document.createElement("div");
-  identity.append(element("h2", title), element("p", `Steam App ID ${steam_app_id}`));
+  identity.append(element("h2", title), element("p", steam_app_id ? `Steam App ID ${steam_app_id}` : store));
   heading.append(identity);
   card.append(heading);
 
@@ -31,12 +31,16 @@ function gameCard({ title, steam_app_id, result }) {
   }
 
   const count = result.locations.length;
-  heading.append(element("span", count === 1 ? "1 lokasi ditemukan" : `${count} profil ditemukan`, "status ready"));
+  const candidates = result.locations.every((location) => location.source === "candidate");
+  const label = candidates ? `${count} kandidat lokasi` : `${count} lokasi ditemukan`;
+  heading.append(element("span", label, candidates ? "status unknown" : "status ready"));
   const list = document.createElement("ul");
   list.className = "locations";
   for (const location of result.locations) {
     const item = document.createElement("li");
-    item.append(element("span", location.profile ? `Profil ${location.profile}` : "Folder save"));
+    const source = { steam_cloud: "Data Steam Cloud", candidate: "Perlu diverifikasi", game_rule: "Folder save" };
+    const label = location.profile ? `Profil ${location.profile} · ${source[location.source]}` : source[location.source];
+    item.append(element("span", label));
     item.append(element("code", location.directory));
     list.append(item);
   }
@@ -47,16 +51,22 @@ function gameCard({ title, steam_app_id, result }) {
 async function scan() {
   button.disabled = true;
   results.setAttribute("aria-busy", "true");
-  feedback.textContent = "Memeriksa lokasi save…";
+  feedback.textContent = "Mendeteksi game dan lokasi save…";
   try {
     const invoke = window.__TAURI__?.core?.invoke;
     if (!invoke) {
       feedback.textContent = "Buka Aether Launcher desktop untuk memeriksa folder save.";
       return;
     }
-    const games = await invoke("scan_save_locations");
+    const { supported, games } = await invoke("scan_save_locations");
     results.replaceChildren(...games.map(gameCard));
-    feedback.textContent = `${games.length} aturan game diperiksa.`;
+    if (!supported) {
+      feedback.textContent = "Deteksi game dan lokasi save tersedia di Windows dan Linux.";
+    } else if (!games.length) {
+      feedback.textContent = "Belum ada game terdeteksi. Pastikan pustaka game bisa diakses.";
+    } else {
+      feedback.textContent = `${games.length} game terdeteksi.`;
+    }
   } catch (error) {
     results.replaceChildren();
     feedback.textContent = `Deteksi gagal. ${String(error)}`;

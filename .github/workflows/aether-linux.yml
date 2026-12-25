@@ -1,0 +1,94 @@
+name: Aether Launcher Linux packages
+on:
+  push:
+    branches: [v2/aether-launcher]
+    paths:
+      - aether-launcher/**
+      - .github/workflows/aether-linux.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: aether-launcher
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64 xvfb dbus-x11
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Test Steam and Proton discovery
+        run: cargo test --release --locked
+      - name: Build Linux executable
+        run: npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build --no-bundle -- --locked
+      - name: Build and install pacman package on Arch Linux
+        id: arch
+        run: |
+          mkdir stage pacman
+          cp packaging/arch/* icons/icon.png target/release/aether-launcher stage/
+          version=$(node -p 'require("./tauri.conf.json").version.replace("-", "_")')
+          grep -Fx "pkgver=$version" stage/PKGBUILD
+          docker run --rm -v "$PWD/stage:/pkg" -w /pkg archlinux:base-devel bash -ec '
+            pacman -Syu --noconfirm --needed webkit2gtk-4.1 libayatana-appindicator xdg-utils
+            useradd -m builder
+            chown -R builder:builder /pkg
+            runuser -u builder -- makepkg --noconfirm
+            pacman -U --noconfirm ./*.pkg.tar.zst
+            pacman -Qk aether-launcher
+            ldd /usr/bin/aether-launcher > /tmp/libs
+            if grep "not found" /tmp/libs; then exit 1; fi
+          '
+          cp stage/*.pkg.tar.zst pacman/
+          cd pacman
+          sha256sum *.pkg.tar.zst > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aether-launcher-pacman-x86_64
+          path: aether-launcher/pacman/
+          if-no-files-found: error
+      - name: Bundle and smoke test AppImage
+        if: "${{ !cancelled() && steps.arch.outcome != 'skipped' }}"
+        id: appimage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
+        run: |
+          npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle --bundles appimage
+          mkdir appimage
+          cp target/release/bundle/appimage/*.AppImage appimage/
+          cd appimage
+          chmod +x *.AppImage
+          sha256sum *.AppImage > SHA256SUMS
+          unset APPIMAGE_EXTRACT_AND_RUN
+          ./*.AppImage --appimage-extract > /dev/null
+          test -x squashfs-root/usr/bin/aether-launcher
+          status=0
+          xvfb-run -a dbus-run-session -- timeout 10s squashfs-root/AppRun || status=$?
+          test "$status" = 124
+      - uses: actions/upload-artifact@v4
+        if: "${{ !cancelled() && steps.appimage.outcome == 'success' }}"
+        with:
+          name: aether-launcher-appimage-x86_64
+          path: |
+            aether-launcher/appimage/*.AppImage
+            aether-launcher/appimage/SHA256SUMS
+          if-no-files-found: error

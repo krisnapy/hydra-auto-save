@@ -1,97 +1,32 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
+mod keyvalues;
+#[cfg(any(windows, target_os = "linux", test))]
 mod save_locations;
+#[cfg(any(windows, target_os = "linux", test))]
+mod steam;
+#[cfg(any(windows, test))]
+mod stores;
 #[cfg(windows)]
 mod windows_folders;
 
-use serde::Serialize;
+mod discovery;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod linux;
+
+use discovery::{scan_games, ScanReport};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager, RunEvent, WebviewWindowBuilder,
 };
 
-#[derive(Serialize)]
-struct GameLocations {
-    title: &'static str,
-    steam_app_id: u32,
-    result: ScanResult,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum ScanResult {
-    #[cfg(windows)]
-    Ready { locations: Vec<Location> },
-    #[cfg(windows)]
-    WaitingForSave,
-    #[cfg(windows)]
-    Error { message: String },
-    #[cfg(not(windows))]
-    Unsupported,
-}
-
-#[cfg(windows)]
-#[derive(Serialize)]
-struct Location {
-    profile: Option<String>,
-    directory: String,
-}
-
 #[tauri::command]
-async fn scan_save_locations() -> Result<Vec<GameLocations>, String> {
+async fn scan_save_locations() -> Result<ScanReport, String> {
     tauri::async_runtime::spawn_blocking(scan_games)
         .await
         .map_err(|error| error.to_string())
-}
-
-fn scan_games() -> Vec<GameLocations> {
-    #[cfg(windows)]
-    let (witcher, elden_ring) = {
-        use windows_folders::known_folder;
-        use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_RoamingAppData};
-
-        let witcher = known_folder(&FOLDERID_Documents)
-            .and_then(|path| save_locations::witcher_locations(&path));
-        let elden_ring = known_folder(&FOLDERID_RoamingAppData)
-            .and_then(|path| save_locations::elden_ring_locations(&path));
-        (scan_result(witcher), scan_result(elden_ring))
-    };
-    #[cfg(not(windows))]
-    let (witcher, elden_ring) = (ScanResult::Unsupported, ScanResult::Unsupported);
-
-    vec![
-        GameLocations {
-            title: "The Witcher 3: Wild Hunt",
-            steam_app_id: 292030,
-            result: witcher,
-        },
-        GameLocations {
-            title: "Elden Ring",
-            steam_app_id: 1245620,
-            result: elden_ring,
-        },
-    ]
-}
-
-#[cfg(windows)]
-fn scan_result(result: std::io::Result<Vec<save_locations::SaveLocation>>) -> ScanResult {
-    match result {
-        Ok(locations) if locations.is_empty() => ScanResult::WaitingForSave,
-        Ok(locations) => ScanResult::Ready {
-            locations: locations
-                .into_iter()
-                .map(|location| Location {
-                    profile: location.profile,
-                    directory: location.directory.to_string_lossy().into_owned(),
-                })
-                .collect(),
-        },
-        Err(error) => ScanResult::Error {
-            message: error.to_string(),
-        },
-    }
 }
 
 fn open_main_window(app: &AppHandle) -> tauri::Result<()> {

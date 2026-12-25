@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Aether Launcher
+Exec=aether-launcher
+Icon=aether-launcher
+Terminal=false
+Categories=Game;
