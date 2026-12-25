@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           channel=$(jq -er '.channel' updates/publish.json)
           [[ "$channel" == alpha || "$channel" == stable ]]
-          feed="updates/$channel.json"
+          feed="updates/candidate.json"
           jq -jr '.payload' "$feed" > manifest
           jq -r '.signature' "$feed" | base64 -d > signature
           openssl pkeyutl -verify -pubin -inkey aether-launcher/update-public.pem -rawin -in manifest -sigfile signature
@@ -33,6 +33,14 @@ jobs:
           printf '%s  %s\n' "$windows" aether-setup.exe "$image" aether.AppImage "$pacman" aether-launcher.pkg.tar.zst > SHA256SUMS
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          previous=$(jq -r '.previous_linux // empty' updates/publish.json)
+          if [[ -n "$previous" ]]; then
+            [[ "$previous" =~ ^[0-9]+$ ]]
+            jq -jr '.payload' "updates/$channel.json" > previous-manifest
+            jq -r '.signature' "updates/$channel.json" | base64 -d > previous-signature
+            openssl pkeyutl -verify -pubin -inkey aether-launcher/update-public.pem -rawin -in previous-manifest -sigfile previous-signature
+            echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          fi
           for os in windows linux; do
             run=$(jq -er ".$os | numbers" updates/publish.json)
             echo "$os=$run" >> "$GITHUB_OUTPUT"
@@ -55,9 +63,34 @@ jobs:
           cp win/*-setup.exe dist/aether-setup.exe
           cp linux/aether-launcher-appimage-x86_64/*.AppImage dist/aether.AppImage
           cp linux/aether-launcher-pacman-x86_64/*.pkg.tar.zst dist/aether-launcher.pkg.tar.zst
-          cp SHA256SUMS "updates/${{ steps.feed.outputs.channel }}.json" dist/
+          cp SHA256SUMS dist/
+          cp updates/candidate.json "dist/${{ steps.feed.outputs.channel }}.json"
           cd dist
           sha256sum -c SHA256SUMS
+      - uses: actions/download-artifact@v4
+        if: steps.feed.outputs.previous
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.feed.outputs.previous }}
+          name: aether-launcher-pacman-x86_64
+          path: previous
+      - name: Test upgrade with the previously shipped pacman helper
+        if: steps.feed.outputs.previous
+        run: |
+          set -euo pipefail
+          read -r _ _ _ _ hash <<< "$(cat previous-manifest)"
+          cp previous/*.pkg.tar.zst previous.pkg.tar.zst
+          printf '%s  previous.pkg.tar.zst\n' "$hash" | sha256sum -c -
+          { jq -r '.payload, .signature' updates/candidate.json; cat dist/aether-launcher.pkg.tar.zst; } > update-stream
+          docker run --rm -v "$PWD:/work:ro" -w /work archlinux:base-devel bash -euc '
+            pacman -Syu --noconfirm --needed webkit2gtk-4.1 libayatana-appindicator xdg-utils polkit openssl
+            pacman -U --noconfirm ./previous.pkg.tar.zst
+            pacman -Q aether-launcher
+            cat update-stream | /usr/lib/aether-launcher/install-update
+            pacman -Q aether-launcher
+            test "$(pacman -Q aether-launcher)" = "$(pacman -Qp dist/aether-launcher.pkg.tar.zst)"
+            pacman -Qk aether-launcher
+          '
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: aether-v${{ steps.feed.outputs.version }}

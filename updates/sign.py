@@ -43,7 +43,14 @@ with tempfile.TemporaryDirectory() as tmp:
         "openssl", "pkeyutl", "-verify", "-pubin", "-inkey",
         root / "aether-launcher/update-public.pem", "-rawin", "-in", data, "-sigfile", sig
     ], check=True)
+if not args.empty:
+    output = root / "updates/candidate.json"
 output.write_text(json.dumps({"payload": payload, "signature": base64.b64encode(signature).decode()}, indent=2) + "\n")
 if not args.empty:
     request = dict(channel=args.channel, windows=args.windows_run, linux=args.linux_run)
-    (root / "updates/publish.json").write_text(json.dumps(request, indent=2) + "\n")
+    publish = root / "updates/publish.json"
+    if publish.exists():
+        previous = json.loads(publish.read_text())
+        if previous["channel"] == args.channel:
+            request["previous_linux"] = previous["linux"]
+    publish.write_text(json.dumps(request, indent=2) + "\n")

@@ -15,7 +15,7 @@ python3 updates/sign.py alpha --windows-run "$WINDOWS_RUN" --linux-run "$LINUX_R
   --hashes "$NSIS_SHA256" "$APPIMAGE_SHA256" "$PACMAN_SHA256"
 ```
 
-4. Untuk rilis stabil, gunakan `stable` dan versi tanpa akhiran prarilis. Tinjau lalu masukkan JSON kanal dan `updates/publish.json` dalam satu commit pada branch `v2/aether-launcher`. Workflow Aether signed release memverifikasi ulang paket sebelum mengunggah ke tag `aether-v<VERSION>`. Jangan mengubah aset versi yang sudah diterbitkan. Pastikan rilis berhasil sebelum mengumumkan update. Jika klien memeriksa saat rilis sedang dibuat, unduhan dapat gagal sementara dan bisa dicoba lagi.
+4. Untuk rilis stabil, gunakan `stable` dan versi tanpa akhiran prarilis. Tinjau lalu masukkan `updates/candidate.json` dan `updates/publish.json` dalam satu commit pada branch `v2/aether-launcher`. Workflow Aether signed release memverifikasi ulang paket sebelum mengunggah ke tag `aether-v<VERSION>`. Jangan mengubah aset versi yang sudah diterbitkan. Pastikan rilis berhasil sebelum mengumumkan update. Jika tersedia, workflow menguji upgrade dari paket Linux sebelumnya. Setelah memeriksa checksum aset rilis, salin isi `updates/candidate.json` ke `updates/alpha.json` atau `updates/stable.json` sesuai kanal dan terbitkan perubahan itu dalam commit terpisah. Langkah ini mengaktifkan update setelah semua aset siap.
 5. Uji versi sebelumnya pada Windows, AppImage, dan CachyOS dengan agen polkit. Konfirmasikan versi setelah aplikasi dibuka ulang. Jika versi bermasalah, terbitkan versi perbaikan yang lebih baru.
 
 Tanda tangan manifest tidak menggantikan Windows Authenticode atau tanda tangan GPG repositori Arch. Paket lokal yang ditolak oleh kebijakan sistem tidak boleh dipasang dengan menonaktifkan kebijakan itu.
