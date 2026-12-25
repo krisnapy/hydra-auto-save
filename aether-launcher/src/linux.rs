@@ -231,6 +231,7 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
                 },
             )),
         };
+        let launch = catalog.local(&dir, game.executables);
         if let Ok(items) = &mut saves {
             if platform != dir {
                 items.extend(save_locations::candidate_locations(
@@ -240,10 +241,16 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
                 ));
             }
         }
+        let base = catalog.prefix_base(&launch);
+        let mut fallback = Vec::new();
+        prefix_saves(&base, title, &dir, saves.as_mut().unwrap_or(&mut fallback));
+        if !fallback.is_empty() {
+            saves = Ok(fallback);
+        }
         games.push((
             LinuxGame {
                 title: title.to_owned(),
-                launch: catalog.local(&dir, game.executables),
+                launch,
                 installation: Some(dir),
                 app_id,
             },
@@ -252,6 +259,118 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
     }
     catalog.publish();
     games
+}
+
+// Private Aether prefixes belong to a single installation. A project folder
+// (e.g. ProjectPBZ) need not match its display title or executable name.
+fn prefix_saves(base: &Path, title: &str, install: &Path, items: &mut Vec<SaveLocation>) {
+    if !base.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let mut seen: BTreeSet<_> = items
+        .iter()
+        .filter_map(|l| l.directory.canonicalize().ok())
+        .collect();
+    for (kind, label) in [("umu", "UMU"), ("wine", "Wine"), ("pfx", "Proton")] {
+        let prefix = base.join(kind);
+        let users = prefix.join("drive_c/users");
+        if !users.is_dir() || !save_locations::inside(base, &users) {
+            continue;
+        }
+        let mut budget = 4096;
+        let mut visited = BTreeSet::new();
+        for user in std::fs::read_dir(&users)
+            .into_iter()
+            .flatten()
+            .take(16)
+            .flatten()
+        {
+            if !user.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let mut pending = Vec::new();
+            for folder in [
+                "AppData/Local",
+                "AppData/Roaming",
+                "AppData/LocalLow",
+                "Saved Games",
+                "Documents",
+                "My Documents",
+            ] {
+                let path = user.path().join(folder);
+                if !path.is_dir() {
+                    continue;
+                }
+                if save_locations::inside(&prefix, &path) {
+                    pending.push((path, 0));
+                } else if matches!(folder, "Documents" | "My Documents") {
+                    // Wine can link Documents to the host. Only check game-specific paths there.
+                    let folders = Folders {
+                        documents: Some(path.clone()),
+                        ..Folders::default()
+                    };
+                    let mut matches = save_locations::candidate_locations(title, install, &folders);
+                    if title.to_lowercase().contains("witcher 3") {
+                        matches
+                            .extend(save_locations::witcher_locations(&path).unwrap_or_default());
+                    }
+                    for location in matches {
+                        if let Ok(key) = location.directory.canonicalize() {
+                            if seen.insert(key) {
+                                items.push(location);
+                            }
+                        }
+                    }
+                }
+            }
+            while let Some((dir, depth)) = pending.pop() {
+                if budget == 0 {
+                    break;
+                }
+                if depth == 0 && !visited.insert(dir.canonicalize().unwrap_or_else(|_| dir.clone()))
+                {
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                let mut hit = false;
+                for entry in entries.take(budget.min(1024)).flatten() {
+                    budget -= 1;
+                    let Ok(ty) = entry.file_type() else {
+                        continue;
+                    };
+                    if ty.is_dir() && depth < 6 {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if !matches!(
+                            name.as_str(),
+                            "microsoft"
+                                | "temp"
+                                | "cache"
+                                | "logs"
+                                | "crashes"
+                                | "shadercache"
+                                | "packages"
+                        ) {
+                            pending.push((entry.path(), depth + 1));
+                        }
+                    } else if ty.is_file() && !hit && save_locations::looks_like_save(&entry.path())
+                    {
+                        hit = true;
+                        if let Ok(key) = dir.canonicalize() {
+                            if seen.insert(key) {
+                                items.push(SaveLocation {
+                                    profile: Some(label.into()),
+                                    directory: dir.clone(),
+                                    source: save_locations::Source::Candidate,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn locations(
@@ -425,6 +544,56 @@ mod tests {
         assert_eq!(games[1].1.as_ref().unwrap()[0].directory, saves);
         assert!(run(&mount.replace("ntfs3", "nfs")).is_empty());
         assert_eq!(run(&mount.replace("ntfs3", "ext4")).len(), 2);
+    }
+
+    #[test]
+    fn standalone_private_prefixes_are_scoped_and_deduplicated() {
+        let f = Fixture::new();
+        let data = f.0.join("data");
+        let config = f.0.join("config");
+        let root = f.0.join("Games/Phantom Blade Zero");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("PBZ.exe"), b"fixture").unwrap();
+        fs::write(root.join("steam_api64.dll"), b"fixture").unwrap();
+        let mut catalog = crate::launch::Catalog::new(&data, &BTreeSet::new(), &BTreeSet::new());
+        let options = catalog.local(&root, vec![root.join("PBZ.exe")]);
+        let base = catalog.prefix_base(&options);
+        let scan = || {
+            scan_with_mounts(&f.0, &data, &config, "")
+                .remove(0)
+                .1
+                .unwrap()
+        };
+        assert!(scan().is_empty());
+        for (kind, relative) in [
+            (
+                "umu",
+                "steamuser/AppData/Local/ProjectPBZ/Saved/SaveGames/123",
+            ),
+            ("wine", "krisna/Documents/An Internal Name/gamesaves"),
+            ("pfx", "steamuser/Saved Games/ProjectPBZ"),
+        ] {
+            let folder = base.join(kind).join("drive_c/users").join(relative);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("slot1.sav"), b"save").unwrap();
+            fs::write(folder.join("slot2.sav"), b"save").unwrap();
+        }
+        let foreign = base
+            .parent()
+            .unwrap()
+            .join("foreign/umu/drive_c/users/steamuser/Documents");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(foreign.join("other.sav"), b"save").unwrap();
+        std::os::unix::fs::symlink(
+            &foreign,
+            base.join("umu/drive_c/users/steamuser/AppData/Local/other"),
+        )
+        .unwrap();
+        let saves = scan();
+        assert_eq!(saves.len(), 3);
+        assert!(saves.iter().all(
+            |s| s.directory.starts_with(&base) && s.source == save_locations::Source::Candidate
+        ));
     }
 
     #[test]

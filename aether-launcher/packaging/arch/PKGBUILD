@@ -1,5 +1,5 @@
 pkgname=aether-launcher
-pkgver=2.0.0_alpha.7
+pkgver=2.0.0_alpha.8
 pkgrel=1
 pkgdesc="Desktop game library and save discovery for Steam and Proton"
 arch=('x86_64')

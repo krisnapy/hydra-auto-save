@@ -87,9 +87,20 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   manual.value = localStorage.getItem(custom) || "";
   files.value = previous.executable && saved === previous.key && manual.value ? ":manual:" : previous.executable;
   options.hidden = !previous.executable;
+  const support = document.createElement("details");
+  const prefix = element("code", "", "play-path");
+  const explain = element("p", "");
+  const install = element("button", "Pasang Visual C++ (vcrun2022)", "runtime");
+  support.append(element("summary", "Prefix dan komponen Windows"), prefix, explain, install);
   const selected = () => choices.find(c => c.key === select.value);
   function describe() {
     const current = selected();
+    support.hidden = !current.prefix;
+    prefix.textContent = current.prefix || "";
+    install.hidden = !current.runtime;
+    explain.textContent = current.runtime
+      ? "Tutup game terlebih dahulu. Winetricks akan mengunduh dan memasang runtime Visual C++ di prefix ini."
+      : "Runner ini tidak menyediakan Winetricks melalui Aether. Gunakan Wine atau UMU dengan GE-Proton atau UMU-Proton. Beralih keluarga runner dapat mengubah prefix.";
     manual.hidden = !isManual();
     const value = manual.value.trim();
     path.textContent = !isManual() ? current.path
@@ -122,9 +133,21 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   manual.oninput = remember;
   select.onchange = remember;
   showRunners(previous);
-  card.append(options, manual, path, note, status);
+  card.append(options, manual, path, note, support, status);
+  function busy(running) {
+    play.disabled = manual.disabled = files.disabled = select.disabled = install.disabled = running;
+  }
+  install.onclick = async () => {
+    busy(true);
+    status.textContent = "Menyiapkan Winetricks…";
+    try {
+      track(id, await window.__TAURI__.core.invoke("install_vcredist", { key: select.value }));
+    } catch (error) {
+      track(id, { running: false, message: String(error) });
+    }
+  };
   controls.set(id, ({ running, message }) => {
-    play.disabled = manual.disabled = files.disabled = select.disabled = running;
+    busy(running);
     play.textContent = running ? "Berjalan…" : "▶  Mainkan";
     status.textContent = message;
   });
@@ -133,7 +156,7 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
       manual.focus();
       return;
     }
-    play.disabled = manual.disabled = files.disabled = select.disabled = true;
+    busy(true);
     status.textContent = "Menyiapkan game…";
     try {
       const state = await window.__TAURI__.core.invoke("play", {

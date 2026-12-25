@@ -53,3 +53,9 @@ Pilih **Masukkan path manual…** untuk memasukkan path absolut atau relatif ter
 - Untuk game lokal Windows, pasang `umu-launcher` atau Wine lalu pilih **Periksa ulang**. UMU otomatis dapat mengunduh Proton. Versi Proton lokal dari pustaka Steam terdaftar dan compatibilitytools.d juga dapat dipilih. Tanpa UMU, Proton langsung memerlukan instalasi Steam lokal.
 - Contoh uji di CachyOS — pasang partisi DATA, periksa perbedaan `steam/PBZ.exe` dan `platform/steam/PBZ.exe`, pilih executable yang sesuai dengan shortcut game dan pilih UMU, lalu pilih **Mainkan**. Periksa apakah menu utama muncul dan status berubah setelah keluar. Proses peluncur perantara dapat berakhir sebelum game ditutup.
 - Prefix terpisah per game dan keluarga runner di `$XDG_DATA_HOME/aether-launcher/prefixes`. Berpindah keluarga runner bisa mengubah data lokal yang terlihat. Log stderr terakhir di `$XDG_DATA_HOME/aether-launcher/logs`. Nilai bawaan XDG_DATA_HOME adalah `~/.local/share`.
+
+## Komponen Windows dan deteksi save lokal
+
+Pada kartu game lokal, pilih runner lalu buka **Prefix dan komponen Windows**. Setelah menutup game, pilih **Pasang Visual C++ (vcrun2022)** jika diperlukan. Aether memanggil Winetricks dengan prefix yang ditampilkan. Wine memerlukan paket Winetricks. UMU memerlukan Proton dengan dukungan Winetricks. Proton langsung belum mendukung pemasangan dari panel ini. Aether tidak mengunduh komponen secara otomatis saat memindai.
+
+Setelah membuat save dan keluar dari game, pilih **Periksa ulang**. Aether mencari kandidat di profil Windows dalam prefix UMU, Wine dan Proton milik instalasi tersebut, termasuk folder proyek dengan nama berbeda. Pemindaian dibatasi 4.096 entri per prefix dan enam tingkat di bawah folder profil yang dipilih. File kosong diabaikan. Aether hanya memeriksa nama dan metadata file. Save berformat khusus belum tentu terdeteksi.

@@ -55,6 +55,7 @@ fn main() {
         updates::check_update,
         updates::install_update,
         launch::play,
+        launch::install_vcredist,
         launch::sessions
     ]);
     #[cfg(not(target_os = "linux"))]

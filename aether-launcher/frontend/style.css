@@ -67,3 +67,6 @@ button:disabled { opacity: .65; cursor: wait; }
 .play-options select { width: 100%; min-width: 0; }
 .play-path:not(:empty) { display: block; overflow-wrap: anywhere; color: var(--primary); font-size: 13px; margin: 10px 0; user-select: text; }
 .game input[type="text"] { width: 100%; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: #111319; color: inherit; font: 13px monospace; }
+
+.runtime { margin-top: 12px; background: #302e50; color: var(--primary); }
+.runtime:hover { background: #403c66; }

@@ -165,6 +165,18 @@ pub fn candidate_locations(title: &str, install: &Path, folders: &Folders) -> Ve
         .collect()
 }
 
+pub fn looks_like_save(file: &Path) -> bool {
+    file.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "sav" | "save" | "savegame" | "sl2" | "ess" | "fos"
+            )
+        })
+        && is_regular_save(file).unwrap_or(false)
+}
+
 fn inspect_candidate(
     root: &Path,
     game_directory: &Path,
@@ -180,20 +192,7 @@ fn inspect_candidate(
         let Ok(entries) = fs::read_dir(&directory) else {
             continue;
         };
-        if inside(root, &directory)
-            && entries.flatten().any(|file| {
-                file.path()
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        matches!(
-                            ext.to_ascii_lowercase().as_str(),
-                            "sav" | "save" | "savegame" | "sl2" | "ess" | "fos"
-                        )
-                    })
-                    && is_regular_save(&file.path()).unwrap_or(false)
-            })
-        {
+        if inside(root, &directory) && entries.flatten().any(|file| looks_like_save(&file.path())) {
             // Canonicalization also deduplicates differently cased Windows folder names.
             if let Ok(canonical) = directory.canonicalize() {
                 locations.entry(canonical).or_insert(directory);

@@ -25,6 +25,8 @@ struct Choice {
     path: String,
     bytes: u64,
     runner: String,
+    prefix: Option<PathBuf>,
+    runtime: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +36,34 @@ enum Runner {
     Wine(PathBuf),
     Umu(PathBuf, Option<PathBuf>),
     Proton(PathBuf, PathBuf),
+}
+
+impl Runner {
+    fn prefix(&self, base: &Path) -> Option<PathBuf> {
+        Some(base.join(match self {
+            Self::Wine(_) => "wine",
+            Self::Umu(..) => "umu",
+            Self::Proton(..) => "pfx",
+            _ => return None,
+        }))
+    }
+    fn winetricks_supported(&self) -> bool {
+        match self {
+            Self::Wine(_) | Self::Umu(_, None) => true,
+            Self::Umu(_, Some(tool)) => tool.join("protonfixes/winetricks").is_file(),
+            _ => false,
+        }
+    }
+    fn umu_command(path: &Path, tool: Option<&Path>, prefix: &Path) -> Command {
+        let mut c = Command::new(path);
+        c.env("GAMEID", "umu-default").env("WINEPREFIX", prefix);
+        if let Some(tool) = tool {
+            c.env("PROTONPATH", tool);
+        } else {
+            c.env_remove("PROTONPATH");
+        }
+        c
+    }
 }
 
 #[derive(Clone)]
@@ -139,6 +169,10 @@ impl Catalog {
         }
     }
 
+    pub fn prefix_base(&self, options: &Options) -> PathBuf {
+        self.data.join("prefixes").join(&options.id)
+    }
+
     pub fn publish(self) {
         *TARGETS.lock().unwrap() = self.targets;
     }
@@ -165,6 +199,8 @@ impl Catalog {
                 path: String::new(),
                 bytes: 0,
                 runner: "Steam".into(),
+                prefix: None,
+                runtime: false,
             }],
         }
     }
@@ -229,6 +265,8 @@ impl Catalog {
                     path: file.to_string_lossy().into_owned(),
                     bytes,
                     runner: label.clone(),
+                    prefix: runner.prefix(&prefixes.join(&id)),
+                    runtime: runner.winetricks_supported(),
                 });
             }
         }
@@ -291,13 +329,9 @@ impl Target {
             return Err("File game berubah atau partisi belum terpasang. Periksa ulang.".into());
         }
         let base = self.data.join("prefixes").join(&self.id);
-        let prefix = base.join(match self.runner {
-            Runner::Wine(_) => "wine",
-            Runner::Umu(..) => "umu",
-            _ => "pfx",
-        });
-        if !matches!(self.runner, Runner::Native) {
-            fs::create_dir_all(&prefix).map_err(|e| format!("Gagal membuat prefix game. {e}"))?;
+        let prefix = self.runner.prefix(&base);
+        if let Some(prefix) = &prefix {
+            fs::create_dir_all(prefix).map_err(|e| format!("Gagal membuat prefix game. {e}"))?;
         }
         let mut cmd = match &self.runner {
             Runner::Steam(_) => unreachable!(),
@@ -309,19 +343,12 @@ impl Target {
             }
             Runner::Wine(wine) => {
                 let mut c = Command::new(wine);
-                c.env("WINEPREFIX", prefix).arg(file);
+                c.env("WINEPREFIX", prefix.unwrap()).arg(file);
                 c
             }
             Runner::Umu(umu, tool) => {
-                let mut c = Command::new(umu);
-                c.env("GAMEID", "umu-default")
-                    .env("WINEPREFIX", prefix)
-                    .arg(file);
-                if let Some(path) = tool {
-                    c.env("PROTONPATH", path);
-                } else {
-                    c.env_remove("PROTONPATH");
-                }
+                let mut c = Runner::umu_command(umu, tool.as_deref(), &prefix.unwrap());
+                c.arg(file);
                 c
             }
             Runner::Proton(proton, steam) => {
@@ -338,13 +365,47 @@ impl Target {
     }
 
     fn start(&self) -> Result<Session, String> {
-        let mut cmd = self.command()?;
+        self.spawn(self.command()?, false)
+    }
+
+    fn runtime_command(&self) -> Result<Command, String> {
+        if !self.runner.winetricks_supported() {
+            return Err("Gunakan Wine, UMU-Proton atau GE-Proton untuk Winetricks.".into());
+        }
+        let base = self.data.join("prefixes").join(&self.id);
+        let prefix = self.runner.prefix(&base).ok_or("Prefix tidak tersedia.")?;
+        let mut cmd = match &self.runner {
+            Runner::Umu(umu, tool) => {
+                let mut c = Runner::umu_command(umu, tool.as_deref(), &prefix);
+                c.arg("winetricks");
+                c
+            }
+            Runner::Wine(wine) => {
+                let mut c = Command::new(
+                    system("winetricks")
+                        .ok_or("Pasang paket winetricks di Linux terlebih dahulu.")?,
+                );
+                c.env("WINE", wine).env("WINEPREFIX", &prefix);
+                c
+            }
+            _ => return Err("Runner tidak didukung.".into()),
+        };
+        fs::create_dir_all(&prefix).map_err(|e| e.to_string())?;
+        cmd.current_dir(&base).arg("vcrun2022");
+        Ok(cmd)
+    }
+
+    fn spawn(&self, mut cmd: Command, installing: bool) -> Result<Session, String> {
         let logs = self.data.join("logs");
         fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
-        let log = logs.join(format!("{}.log", self.id));
+        let log = logs.join(format!(
+            "{}{}.log",
+            self.id,
+            if installing { "-vcrun2022" } else { "" }
+        ));
         let mut sessions = SESSIONS.lock().unwrap();
         if sessions.get(&self.id).is_some_and(|s| s.running) {
-            return Err("Game sudah dijalankan.".into());
+            return Err("Game atau pemasangan komponen masih berjalan.".into());
         }
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
         // AppImage libraries must not shadow the host's graphics stack.
@@ -370,7 +431,9 @@ impl Target {
         let steam = matches!(self.runner, Runner::Steam(_));
         let state = Session {
             running: true,
-            message: if steam {
+            message: if installing {
+                "Memasang Microsoft Visual C++ di prefix game…"
+            } else if steam {
                 "Menghubungi Steam…"
             } else {
                 "Proses peluncuran aktif"
@@ -381,8 +444,13 @@ impl Target {
         sessions.insert(id.clone(), state.clone());
         std::thread::spawn(move || {
             let message = match child.wait() {
+                Ok(status) if status.success() && installing => {
+                    "Winetricks selesai. Coba jalankan game kembali.".into()
+                }
                 Ok(status) if status.success() && steam => "Permintaan dikirim ke Steam.".into(),
-                Ok(status) if status.success() => "Proses game selesai.".into(),
+                Ok(status) if status.success() => {
+                    "Proses game selesai. Pilih Periksa ulang untuk mencari save baru.".into()
+                }
                 Ok(status) => format!("Proses gagal ({status}). Lihat {}", log.display()),
                 Err(e) => e.to_string(),
             };
@@ -414,6 +482,19 @@ pub async fn play(key: String, manual_path: Option<String>) -> Result<Session, S
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_vcredist(key: String) -> Result<Session, String> {
+    let target = TARGETS
+        .lock()
+        .unwrap()
+        .get(&key)
+        .cloned()
+        .ok_or("Periksa ulang pustaka game.")?;
+    tauri::async_runtime::spawn_blocking(move || target.spawn(target.runtime_command()?, true))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -515,6 +596,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn winetricks_is_bound_to_selected_game_runner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("PBZ.exe");
+        fs::write(&file, b"fixture").unwrap();
+        let mut target = Target {
+            id: "example".into(),
+            file,
+            root: root.clone(),
+            data: root.clone(),
+            runner: Runner::Umu("/usr/bin/umu-run".into(), None),
+        };
+        let game = target.command().unwrap();
+        let setup = target.runtime_command().unwrap();
+        assert_eq!(setup.get_program(), game.get_program());
+        assert_eq!(
+            setup.get_envs().collect::<Vec<_>>(),
+            game.get_envs().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            setup
+                .get_args()
+                .map(|v| v.to_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["winetricks", "vcrun2022"]
+        );
+        assert!(setup
+            .get_envs()
+            .any(|(k, v)| k == "WINEPREFIX"
+                && v == Some(root.join("prefixes/example/umu").as_os_str())));
+        for runner in [
+            Runner::Native,
+            Runner::Steam(123),
+            Runner::Proton("proton".into(), root.clone()),
+        ] {
+            target.runner = runner;
+            assert!(target.runtime_command().is_err());
+        }
+    }
     #[test]
     fn manual_selection_is_scoped_and_sets_cwd() {
         let temp = tempfile::tempdir().unwrap();
