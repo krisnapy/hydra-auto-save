@@ -43,6 +43,12 @@ impl Package {
         #[cfg(not(windows))]
         Err("Pembaruan tersedia untuk NSIS, AppImage dan paket pacman.".into())
     }
+    fn platform(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Image | Self::Arch => "linux",
+        }
+    }
     fn name(self) -> &'static str {
         match self {
             Self::Windows => "aether-setup.exe",
@@ -97,6 +103,9 @@ fn verify(bytes: &[u8], channel: &str, package: Package, key: &[u8]) -> Result<R
         Package::Arch => 4,
     }]
     .to_owned();
+    if hash.bytes().all(|b| b == b'0') {
+        return Err("Paket tidak tersedia untuk platform ini.".into());
+    }
     Ok(Release {
         version: version.to_string(),
         hash,
@@ -177,6 +186,7 @@ fn check(app: AppHandle, channel: String, manual: bool) -> Result<Option<String>
         .app_cache_dir()
         .map_err(err)?
         .join("updates")
+        .join(package.platform())
         .join(&channel);
     fs::create_dir_all(&dir).map_err(err)?;
     let cache = dir.join("manifest.json");
@@ -195,7 +205,8 @@ fn check(app: AppHandle, channel: String, manual: bool) -> Result<Option<String>
     let fresh = manual || !recent;
     let data = if fresh {
         let url = format!(
-            "https://raw.githubusercontent.com/{REPO}/v2/aether-launcher/updates/{channel}.json"
+            "https://raw.githubusercontent.com/{REPO}/v2/aether-launcher/updates/{}/{channel}.json",
+            package.platform()
         );
         let mut bytes = Vec::new();
         client
@@ -323,6 +334,35 @@ pub async fn install_update(app: AppHandle, version: String) -> Result<()> {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn independent_platform_feeds() {
+        assert_eq!(Package::Windows.platform(), "windows");
+        assert_eq!(Package::Image.platform(), "linux");
+        assert_eq!(Package::Arch.platform(), "linux");
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        for (windows, linux) in [("0", "1"), ("1", "0")] {
+            let payload = format!(
+                "alpha 2.0.0-alpha.7 {} {} {}",
+                windows.repeat(64),
+                linux.repeat(64),
+                linux.repeat(64)
+            );
+            let signature = STANDARD.encode(key.sign(payload.as_bytes()).as_ref());
+            let data = serde_json::json!({"payload":payload,"signature":signature}).to_string();
+            for p in [Package::Windows, Package::Image, Package::Arch] {
+                let allowed = if p == Package::Windows {
+                    windows
+                } else {
+                    linux
+                };
+                assert_eq!(
+                    verify(data.as_bytes(), "alpha", p, key.public_key().as_ref()).is_ok(),
+                    allowed == "1"
+                );
+            }
+        }
+    }
+
     #[test]
     fn signed_manifest_binds_channel_and_all_packages() {
         let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
