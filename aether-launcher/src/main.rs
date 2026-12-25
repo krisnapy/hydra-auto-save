@@ -14,6 +14,7 @@ mod windows_folders;
 mod discovery;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
+mod updates;
 
 use discovery::{scan_games, ScanReport};
 use tauri::{
@@ -43,7 +44,12 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![scan_save_locations])
+        .invoke_handler(tauri::generate_handler![
+            scan_save_locations,
+            updates::launcher_version,
+            updates::check_update,
+            updates::install_update
+        ])
         .setup(|app| {
             let open = MenuItem::with_id(app, "open", "Buka Aether Launcher", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?;

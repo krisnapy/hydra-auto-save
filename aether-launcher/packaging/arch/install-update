@@ -1,0 +1,23 @@
+#!/usr/bin/bash
+# pkexec passes a signed header and the package bytes through stdin.
+set -euo pipefail
+export PATH=/usr/bin
+umask 077
+work=$(mktemp -d /var/tmp/aether.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+IFS= read -r -n 512 metadata
+IFS= read -r -n 128 signature
+printf '%s' "$metadata" > manifest
+printf '%s' "$signature" | base64 -d > signature
+openssl pkeyutl -verify -pubin -inkey /usr/lib/aether-launcher/update-public.pem -rawin -in manifest -sigfile signature
+read -r channel version windows image hash <<< "$metadata"
+[[ "$channel" == alpha || "$channel" == stable ]]
+[[ "$hash" =~ ^[a-f0-9]{64}$ ]]
+installed=$(pacman -Q aether-launcher)
+[[ $(vercmp "${version/-/_}-1" "${installed#* }") == 1 ]]
+pkg=aether-launcher.pkg.tar.zst
+head -c 268435457 > "$pkg"
+printf '%s  %s\n' "$hash" "$pkg" | sha256sum -c -
+[[ $(pacman -Qp "$pkg") == "aether-launcher ${version/-/_}-1" ]]
+pacman -U --noconfirm "./$pkg"

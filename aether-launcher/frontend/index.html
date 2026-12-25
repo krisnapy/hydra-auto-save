@@ -22,6 +22,19 @@
         </div>
         <button id="scan" type="button">Periksa ulang</button>
       </header>
+      <section class="update" aria-label="Pembaruan Aether">
+        <div>
+          <strong id="version">Aether Launcher</strong>
+          <p role="status" id="updateStatus"></p>
+        </div>
+        <select id="channel" aria-label="Kanal pembaruan">
+          <option value="alpha">Pratinjau</option>
+          <option value="stable">Stabil</option>
+        </select>
+        <button id="checkUpdate">Cek update</button>
+        <button id="later" hidden>Nanti</button>
+        <button id="install" hidden>Pasang dan mulai ulang</button>
+      </section>
       <p id="feedback" role="status"></p>
       <section id="results" aria-label="Hasil deteksi" aria-busy="true"></section>
     </main>

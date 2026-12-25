@@ -44,22 +44,24 @@ jobs:
         id: arch
         run: |
           mkdir stage pacman
-          cp packaging/arch/* icons/icon.png target/release/aether-launcher stage/
+          cp packaging/arch/* update-public.pem icons/icon.png target/release/aether-launcher stage/
           version=$(node -p 'require("./tauri.conf.json").version.replace("-", "_")')
           grep -Fx "pkgver=$version" stage/PKGBUILD
           docker run --rm -v "$PWD/stage:/pkg" -w /pkg archlinux:base-devel bash -ec '
-            pacman -Syu --noconfirm --needed webkit2gtk-4.1 libayatana-appindicator xdg-utils
+            pacman -Syu --noconfirm --needed webkit2gtk-4.1 libayatana-appindicator xdg-utils polkit openssl
             useradd -m builder
             chown -R builder:builder /pkg
             runuser -u builder -- makepkg --noconfirm
             pacman -U --noconfirm ./*.pkg.tar.zst
             pacman -Qk aether-launcher
+            bash -n /usr/lib/aether-launcher/install-update
+            if printf "invalid\nbad\n" | /usr/lib/aether-launcher/install-update; then exit 1; fi
             ldd /usr/bin/aether-launcher > /tmp/libs
             if grep "not found" /tmp/libs; then exit 1; fi
           '
           cp stage/*.pkg.tar.zst pacman/
           cd pacman
-          sha256sum *.pkg.tar.zst > SHA256SUMS
+          sha256sum *.pkg.tar.zst | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: aether-launcher-pacman-x86_64
@@ -77,7 +79,7 @@ jobs:
           cp target/release/bundle/appimage/*.AppImage appimage/
           cd appimage
           chmod +x *.AppImage
-          sha256sum *.AppImage > SHA256SUMS
+          sha256sum *.AppImage | tee SHA256SUMS
           unset APPIMAGE_EXTRACT_AND_RUN
           ./*.AppImage --appimage-extract > /dev/null
           test -x squashfs-root/usr/bin/aether-launcher

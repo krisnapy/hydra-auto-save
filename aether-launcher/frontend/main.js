@@ -78,3 +78,57 @@ async function scan() {
 
 button.addEventListener("click", scan);
 void scan();
+
+async function setupUpdates() {
+  const api = window.__TAURI__;
+  if (!api?.core?.invoke) return;
+  const status = document.querySelector("#updateStatus");
+  const channel = document.querySelector("#channel");
+  const check = document.querySelector("#checkUpdate");
+  const install = document.querySelector("#install");
+  const later = document.querySelector("#later");
+  const version = await api.core.invoke("launcher_version");
+  document.querySelector("#version").textContent = "Aether " + version;
+  channel.value = localStorage.getItem("channel") === "stable" ? "stable" : "alpha";
+  let pending;
+  function busy(value) {
+    channel.disabled = check.disabled = install.disabled = later.disabled = value;
+  }
+  async function refresh(manual) {
+    if (check.disabled) return;
+    busy(true);
+    install.hidden = later.hidden = true;
+    status.textContent = "Memeriksa dan mengunduh update jika tersedia…";
+    try {
+      pending = await api.core.invoke("check_update", { channel: channel.value, manual });
+      status.textContent = pending ? "Versi " + pending + " siap dipasang." : "Tidak ada versi lebih baru di kanal ini.";
+      install.hidden = later.hidden = !pending;
+    } catch (error) {
+      status.textContent = "Update belum tersedia. " + String(error);
+    } finally {
+      busy(false);
+    }
+  }
+  check.onclick = () => refresh(true);
+  channel.onchange = () => {
+    localStorage.setItem("channel", channel.value);
+    void refresh(true);
+  };
+  later.onclick = () => {
+    install.hidden = later.hidden = true;
+    status.textContent = "Update ditunda. Pilih Cek update untuk melanjutkan.";
+  };
+  install.onclick = async () => {
+    busy(true);
+    status.textContent = "Memverifikasi dan memasang update…";
+    try {
+      await api.core.invoke("install_update", { version: pending });
+    } catch (error) {
+      status.textContent = String(error);
+      busy(false);
+    }
+  };
+  void refresh(false);
+  setInterval(() => refresh(false), 12 * 60 * 60 * 1000);
+}
+void setupUpdates();

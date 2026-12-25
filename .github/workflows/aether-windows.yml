@@ -54,6 +54,7 @@ jobs:
             throw 'Installed Aether Launcher executable is missing'
           }
           $hash = (Get-FileHash -Path $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "$hash  $($installer.Name)"
           "$hash  $($installer.Name)" | Set-Content -Path "$($installer.FullName).sha256" -Encoding ascii
       - name: Upload installer
         uses: actions/upload-artifact@v4
