@@ -363,6 +363,10 @@ fn replace_image(image: &Path, source: &Path, hash: &str) -> Result<()> {
     Ok(())
 }
 fn install(app: AppHandle, version: String) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if crate::launch::playing() {
+        return Err("Tutup game sebelum memperbarui Aether.".into());
+    }
     let state = STATE.try_lock().map_err(|_| "Pembaruan sedang berjalan.")?;
     let (release, path) = state.pending.as_ref().ok_or("Periksa update kembali.")?;
     if release.version != version

@@ -103,3 +103,9 @@ Klik **Periksa ulang** untuk menerapkan data baru. AppID Steam diprioritaskan se
 Buka **Kelola pustaka**. Pilih executable ELF atau .exe dan beri judul, atau pilih folder koleksi (untuk Steam pilih induk steamapps). Jalur bisa diketik atau dipilih lewat KDialog atau Zenity. **Hapus dari pustaka** menyembunyikan entri lintas pemindaian. **Tampilkan kembali** membatalkannya. **Lupakan sumber** menghapus rujukan manual saja. Konfigurasi ada di `$XDG_DATA_HOME/aether-launcher/library.json`.
 
 Di **Pengaturan save**, hubungkan OneDrive dan pilih **Lihat lokasi OneDrive**. Folder aplikasi Microsoft Graph `/me/drive/special/approot` menyimpan file langsung sebagai `Aether-<ID game>-<versi>.aev`. Nama tepat muncul di **Backup dan pemulihan** setelah memilih versi OneDrive. ID game memakai steam-<AppID> atau local-<hash judul>. Mengubah judul game lokal bisa mengubah riwayat yang ditampilkan.
+
+### Mode bermain Linux mulai alpha.11
+
+**Saat bermain · Daya dan tray** menyediakan dua opsi aktif secara default. Aether meminta pencegahan idle dan suspend otomatis melalui D-Bus selama sesi game. Kunci manual tetap tersedia. Status permintaan tampil di kartu game. Steam perlu terdeteksi dari proses game di folder instalasi. Jika game memakai launcher eksternal yang tidak terdeteksi, periksa status daya desktop.
+
+Setelah tiga detik Aether melepas jendela WebKit jika tray terdeteksi. Jalankan Aether lagi atau pilih **Buka Aether Launcher** di tray untuk kembali ke proses yang sama. **Keluar** menghentikan pemantauan, backup setelah bermain dan pencegahan idle. Perubahan berlaku untuk sesi game berikutnya.

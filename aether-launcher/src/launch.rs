@@ -160,47 +160,82 @@ pub fn active(id: &str) -> bool {
 
 // Steam's xdg-open exits before the actual game. Inspect executable and Wine cwd,
 // without reading command-line arguments or process environments.
-fn game_process(root: &Path) -> bool {
-    if !root.is_absolute() || root.parent().is_none() {
+fn matches_game(process: &Path, root: &Path) -> bool {
+    let Ok(exe) = fs::read_link(process.join("exe")) else {
         return false;
+    };
+    exe.starts_with(root)
+        || (exe
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().starts_with("wine"))
+            && fs::read_link(process.join("cwd")).is_ok_and(|p| p.starts_with(root)))
+}
+fn find_process(root: &Path) -> Option<PathBuf> {
+    if !root.is_absolute() || root.parent().is_none() {
+        return None;
     }
     fs::read_dir("/proc")
-        .into_iter()
+        .ok()?
         .flatten()
-        .flatten()
-        .any(|entry| {
-            if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
-                return false;
-            }
-            let Ok(exe) = fs::read_link(entry.path().join("exe")) else {
-                return false;
-            };
-            exe.starts_with(root)
-                || (exe
-                    .file_name()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("wine"))
-                    && fs::read_link(entry.path().join("cwd")).is_ok_and(|p| p.starts_with(root)))
+        .find(|e| {
+            e.file_name().to_string_lossy().parse::<u32>().is_ok() && matches_game(&e.path(), root)
         })
+        .map(|e| e.path())
+}
+fn game_process(root: &Path) -> bool {
+    find_process(root).is_some()
+}
+fn wait_for_game(root: &Path, steam: bool, started: impl FnOnce()) -> bool {
+    use std::{thread::sleep, time::Duration};
+    let mut pid = find_process(root);
+    if steam {
+        for _ in 0..45 {
+            if pid.is_some() {
+                break;
+            }
+            sleep(Duration::from_secs(1));
+            pid = find_process(root);
+        }
+    }
+    let Some(mut process) = pid else { return false };
+    started();
+    let mut misses = 0;
+    while misses < 3 {
+        sleep(Duration::from_secs(2));
+        // Only look up the known process while it lives. Rescan on launcher handoff.
+        if matches_game(&process, root) {
+            misses = 0
+        } else if let Some(next) = find_process(root) {
+            process = next;
+            misses = 0
+        } else {
+            misses += 1
+        }
+    }
+    true
+}
+pub fn playing() -> bool {
+    SESSIONS.lock().unwrap().values().any(|s| s.running)
 }
 
-fn wait_for_steam(root: &Path) -> bool {
-    use std::{thread::sleep, time::Duration};
-    for _ in 0..45 {
-        if game_process(root) {
-            let mut misses = 0;
-            while misses < 3 {
-                sleep(Duration::from_secs(2));
-                if game_process(root) {
-                    misses = 0
-                } else {
-                    misses += 1
-                }
-            }
-            return true;
+#[derive(Clone, Copy, Default)]
+struct Policy {
+    prevent: bool,
+    tray: bool,
+}
+impl Policy {
+    #[cfg(target_os = "linux")]
+    fn enter(self, id: &str) -> Option<crate::desktop::Gaming> {
+        let (guard, message) = crate::desktop::Gaming::begin(self.prevent, self.tray);
+        if let Some(s) = SESSIONS.lock().unwrap().get_mut(id) {
+            s.message = message
         }
-        sleep(Duration::from_secs(1));
+        guard
     }
-    false
+    #[cfg(not(target_os = "linux"))]
+    fn enter(self, _id: &str) -> Option<()> {
+        None
+    }
 }
 
 fn executable(path: &Path) -> bool {
@@ -495,6 +530,7 @@ impl Target {
         Ok(cmd)
     }
 
+    #[cfg(test)]
     fn start(&self) -> Result<Session, String> {
         self.spawn(self.command()?, None, false)
     }
@@ -550,9 +586,18 @@ impl Target {
 
     fn spawn(
         &self,
+        cmd: Command,
+        components: Option<String>,
+        resume: bool,
+    ) -> Result<Session, String> {
+        self.spawn_with_policy(cmd, components, resume, Policy::default())
+    }
+    fn spawn_with_policy(
+        &self,
         mut cmd: Command,
         components: Option<String>,
         resume: bool,
+        policy: Policy,
     ) -> Result<Session, String> {
         let installing = components.is_some();
         let logs = self.data.join("logs");
@@ -589,6 +634,11 @@ impl Target {
         let id = self.id.clone();
         sessions.insert(id.clone(), state.clone());
         std::thread::spawn(move || {
+            let mut gaming = if !installing && !steam {
+                policy.enter(&id)
+            } else {
+                None
+            };
             let mut installing = installing;
             let mut result = child.wait().map_err(|e| e.to_string());
             if resume && result.as_ref().is_ok_and(|s| s.success()) {
@@ -601,38 +651,28 @@ impl Target {
                         .append(true)
                         .open(&log)
                         .map_err(|e| e.to_string())?;
-                    Self::process(&mut cmd, output)?
-                        .wait()
-                        .map_err(|e| e.to_string())
+                    let mut resumed = Self::process(&mut cmd, output)?;
+                    gaming = policy.enter(&id);
+                    resumed.wait().map_err(|e| e.to_string())
                 })();
             }
-            let message = match result {
-                Ok(status) if status.success() && installing => {
-                    "Winetricks selesai. Coba jalankan game kembali.".into()
-                }
-                Ok(status) if status.success() && steam => {
-                    if !crate::backups::enabled(&id) {
-                        "Permintaan dikirim ke Steam.".into()
-                    } else if wait_for_steam(&target.root) {
-                        crate::backups::after_exit(&id)
-                            .unwrap_or_else(|e| format!("Backup otomatis gagal. {e}"))
-                    } else {
-                        "Proses Steam tidak terkonfirmasi. Setelah game ditutup, gunakan Backup sekarang.".into()
+            let mut confirmed = !steam;
+            if !installing
+                && !matches!(target.runner, Runner::Native)
+                && result.as_ref().is_ok_and(|s| s.success())
+            {
+                let observed = wait_for_game(&target.root, steam, || {
+                    if steam {
+                        gaming = policy.enter(&id)
                     }
-                }
-                Ok(status) if status.success() => {
-                    SESSIONS.lock().unwrap().get_mut(&id).unwrap().message =
-                        "Memeriksa backup otomatis…".into();
-                    if crate::backups::enabled(&id) && game_process(&target.root) {
-                        SESSIONS.lock().unwrap().get_mut(&id).unwrap().message =
-                            "Menunggu game ditutup…".into();
-                        while game_process(&target.root) {
-                            std::thread::sleep(std::time::Duration::from_secs(2));
-                        }
-                    }
-                    crate::backups::after_exit(&id)
-                        .unwrap_or_else(|e| format!("Backup otomatis gagal. {e}"))
-                }
+                });
+                confirmed |= observed;
+            }
+            drop(gaming);
+            let message=match result{
+                Ok(status) if status.success()&&installing=>"Winetricks selesai. Coba jalankan game kembali.".into(),
+                Ok(status) if status.success()&&!confirmed=>"Proses Steam tidak terkonfirmasi. Periksa pengaturan daya dan backup secara manual.".into(),
+                Ok(status) if status.success()=>crate::backups::after_exit(&id).unwrap_or_else(|e|format!("Backup otomatis gagal. {e}")),
                 Ok(status) => format!("Proses gagal ({status}). Lihat {}", log.display()),
                 Err(e) => e.to_string(),
             };
@@ -675,6 +715,8 @@ pub async fn runtime_hint(key: String, manual_path: Option<String>) -> Result<bo
 
 #[tauri::command]
 pub async fn play(
+    prevent_idle: Option<bool>,
+    tray_on_play: Option<bool>,
     key: String,
     manual_path: Option<String>,
     auto_runtime: Option<bool>,
@@ -698,6 +740,10 @@ pub async fn play(
                 position.as_deref().unwrap_or("top-left"),
             )?;
         }
+        let policy = Policy {
+            prevent: prevent_idle.unwrap_or(true),
+            tray: tray_on_play.unwrap_or(true),
+        };
         if auto_runtime.unwrap_or(true) && target.runner.winetricks_supported() {
             let prefix = target
                 .runner
@@ -708,14 +754,15 @@ pub async fn play(
                 verbs.push("vcrun2022".into())
             }
             if !verbs.is_empty() {
-                return target.spawn(
+                return target.spawn_with_policy(
                     target.runtime_command(&verbs)?,
                     Some(verbs.join(", ")),
                     true,
+                    policy,
                 );
             }
         }
-        target.start()
+        target.spawn_with_policy(target.command()?, None, false, policy)
     })
     .await
     .map_err(|e| e.to_string())?

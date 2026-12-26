@@ -17,6 +17,8 @@ mod archive;
 mod backups;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod dependencies;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod discovery;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod launch;
@@ -47,9 +49,12 @@ async fn scan_save_locations() -> Result<ScanReport, String> {
 }
 
 fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    desktop::opened();
     static WINDOW_OPEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = WINDOW_OPEN.lock().expect("Kunci jendela tidak tersedia");
     if let Some(window) = app.get_webview_window("main") {
+        window.show()?;
         window.unminimize()?;
         window.set_focus()?;
     } else {
@@ -59,6 +64,10 @@ fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    let Some(listener) = desktop::primary().expect("Tidak dapat membuka sesi Aether") else {
+        return;
+    };
     let builder = tauri::Builder::default();
     #[cfg(any(target_os = "linux", all(test, unix)))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -81,7 +90,7 @@ fn main() {
         updates::install_update
     ]);
     builder
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "linux")]
             {
                 backups::retry_pending();
@@ -110,6 +119,8 @@ fn main() {
             }
             tray.build(app)?;
             open_main_window(app.handle())?;
+            #[cfg(target_os = "linux")]
+            desktop::attach(app.handle().clone(), listener);
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -76,7 +76,7 @@ try {
   await page.locator("#removeDialog button[value=yes]").click();
   await click("Tampilkan kembali");
   const calls=await page.evaluate(()=>window.calls);
-  assert(calls.some(([k,v])=>k==="play" && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
+  assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));
   assert(calls.some(([,v])=>v.action==="restore"&&v.path==="/prefix/ProjectPBZ/SaveGames"));
   for(const op of ["add","hide","show"])assert(calls.some(([k,v])=>k==="library"&&v.action===op));

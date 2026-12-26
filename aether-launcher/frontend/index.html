@@ -22,6 +22,14 @@
         </div>
         <button id="scan" type="button">Periksa ulang</button>
       </header>
+      <details id="gamePolicy" class="game" hidden>
+        <summary>Saat bermain · Daya dan tray</summary>
+        <div class="save-body">
+          <label><input type="checkbox" id="preventIdle" checked> Cegah layar terkunci otomatis dan sleep saat bermain</label>
+          <label><input type="checkbox" id="trayOnPlay" checked> Pindahkan Aether ke tray saat game berjalan</label>
+          <p>Berlaku saat game berikutnya dijalankan. Buka ikon Aether untuk kembali. Pilih Keluar di tray untuk menghentikan Aether dan perlindungan daya.</p>
+        </div>
+      </details>
       <details id="libraryManager" class="game" hidden>
         <summary>Kelola pustaka · Tambah game atau folder</summary>
         <form id="libraryForm" class="save-body">

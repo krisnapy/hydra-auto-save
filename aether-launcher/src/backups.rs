@@ -140,6 +140,10 @@ pub fn retry_pending() {
             }
             drop(guard);
             std::thread::sleep(Duration::from_secs(wait));
+            if crate::launch::playing() {
+                wait = 60;
+                continue;
+            }
             let mut failed = false;
             for (entry, owner) in &cfg.pending {
                 if owner != &cfg.account {
@@ -232,9 +236,6 @@ pub fn pick(folder: bool, title: &str) -> Result<Option<PathBuf>> {
         return Err("Pilih folder yang tersedia.".into());
     }
     Ok(Some(p.canonicalize().map_err(err)?))
-}
-pub fn enabled(id: &str) -> bool {
-    Settings::read().is_ok_and(|c| c.auto.contains_key(id))
 }
 pub fn after_exit(id: &str) -> Result<String> {
     let _guard = IO.lock().unwrap();

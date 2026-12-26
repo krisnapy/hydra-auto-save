@@ -20,9 +20,13 @@ const controls = new Map();
 let timer;
 function track(id, state) {
   controls.get(id)?.(state);
-  if (state.running && !timer) timer = setTimeout(refreshSessions, 2000);
+  if (state.running && !timer && !document.hidden) timer = setTimeout(refreshSessions, 5000);
 }
 
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){clearTimeout(timer); timer=null;}
+  else if(controls.size)void refreshSessions();
+});
 async function refreshSessions() {
   clearTimeout(timer);
   timer = null;
@@ -240,7 +244,7 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
         approveVc = choice === "yes";
         if (!approveVc) localStorage.setItem(hintKey, "skip");
       }
-      const state = await window.__TAURI__.core.invoke("play", {...args, ...hud.args(), autoRuntime:auto.checked, approveVc});
+      const state = await window.__TAURI__.core.invoke("play", {...args, ...hud.args(), preventIdle:byId("preventIdle").checked, trayOnPlay:byId("trayOnPlay").checked, autoRuntime:auto.checked, approveVc});
       launched = state.running;
       track(id, state);
     } catch (error) {
@@ -283,6 +287,12 @@ async function changeLibrary(action,path,title) {
   }catch(error){manager.open=true;status.textContent=String(error);status.scrollIntoView({block:"center"});}
 }
 if(linux){
+  byId("gamePolicy").hidden=false;
+  for (const key of ["preventIdle","trayOnPlay"]) {
+    const input=byId(key);
+    input.checked=localStorage.getItem(key)!=="off";
+    input.onchange=()=>localStorage.setItem(key,input.checked?"on":"off");
+  }
   manager.hidden=false;
   manager.ontoggle=()=>{if(manager.open)void changeLibrary("list");};
   const kind=byId("libraryKind"),path=byId("gameFile"),title=byId("gameTitle");

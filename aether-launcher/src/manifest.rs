@@ -200,6 +200,10 @@ pub fn start() {
         };
         let data = crate::linux::xdg("XDG_DATA_HOME", &home.join(".local/share"));
         loop {
+            if crate::launch::playing() {
+                std::thread::sleep(Duration::from_secs(300));
+                continue;
+            }
             if let Err(e) = update(&data) {
                 eprintln!("Manifest: {e}")
             }
