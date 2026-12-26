@@ -191,7 +191,7 @@ pub fn login(action: &str) -> Result<Value> {
                 d.next = Instant::now() + Duration::from_secs(d.interval);
                 return Ok(json!({"wait":d.interval}));
             }
-            let account = account(field(&v, "access_token")?)?;
+            let (account, _) = account(field(&v, "access_token")?)?;
             vault("store", Some(field(&v, "refresh_token")?))?;
             *slot = None;
             Ok(json!({"account":account}))
@@ -199,11 +199,37 @@ pub fn login(action: &str) -> Result<Value> {
         _ => Err("Aksi login tidak valid.".into()),
     }
 }
-fn account(token: &str) -> Result<String> {
+fn account(token: &str) -> Result<(String, String)> {
     let root = parse(request(client()?.get(ROOT).bearer_auth(token))?)?;
-    Ok(crate::launch::digest(field(&root, "id")?.as_bytes()))
+    Ok((
+        crate::launch::digest(field(&root, "id")?.as_bytes()),
+        location(&root),
+    ))
+}
+fn location(root: &Value) -> String {
+    let parent = root["parentReference"]["path"]
+        .as_str()
+        .and_then(|p| p.split_once("root:"))
+        .map(|(_, p)| p.trim_matches('/'))
+        .filter(|p| !p.is_empty())
+        .unwrap_or("Apps");
+    format!(
+        "OneDrive/{}/{}",
+        parent,
+        root["name"].as_str().unwrap_or("[folder aplikasi]")
+    )
+}
+#[test]
+fn actual_folder() {
+    assert_eq!(
+        location(
+            &json!({"name":"Hydra Backup","parentReference":{"path":"/drive/root:/Aplikasi"}})
+        ),
+        "OneDrive/Aplikasi/Hydra Backup"
+    );
 }
 pub struct Drive {
+    pub location: String,
     client: Client,
     token: String,
 }
@@ -226,10 +252,12 @@ impl Drive {
         if let Some(t) = v["refresh_token"].as_str() {
             vault("store", Some(t))?;
         }
-        if account(&token)? != expected {
+        let (id, location) = account(&token)?;
+        if id != expected {
             return Err("Akun OneDrive berubah. Hubungkan ulang.".into());
         }
         Ok(Self {
+            location,
             client: client()?,
             token,
         })

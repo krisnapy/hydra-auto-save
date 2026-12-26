@@ -17,6 +17,8 @@ async function refresh(notify = true) {
   $("driveState").textContent = settings.connected
     ? "Terhubung · Backup baru juga diunggah ke OneDrive." + (settings.pending ? " " + settings.pending + " unggahan tertunda." : "")
     : "Opsional · Gunakan akun Microsoft pribadi. Backup lokal tetap bisa digunakan tanpa login.";
+  $("locateDrive").hidden=!settings.connected;
+  if(!settings.connected)$("drivePath").textContent="OneDrive/Apps/[folder aplikasi]/Aether-[ID game]-[versi].aev";
   $("connect").textContent = settings.connected ? "Putuskan koneksi" : "Hubungkan OneDrive";
   if (notify) for (const fn of listeners) fn();
 }
@@ -62,6 +64,10 @@ export async function setupSaves() {
   $("saveSettings").ontoggle = () => {
     if ($("saveSettings").open) refresh(false).catch(error => {status.textContent = String(error);});
   };
+  $("locateDrive").onclick=()=>action($("locateDrive"),status,"Memeriksa folder…",async()=>{
+    $("drivePath").textContent=await call("drivePath");
+    return "Nama file setiap backup tersedia di daftar versi OneDrive game.";
+  });
   $("choose").onclick = () => action($("choose"), status, "Memilih folder…", async () => {
     await call("choose");
     await refresh();
@@ -147,6 +153,12 @@ export function savePanel(card, id, locations) {
       versions.append(option);
     }
     parent.append(versions);
+    if(cloud && history.cloudPrefix){
+      const filename=row("code","","play-path");
+      versions.addEventListener("change",()=>{filename.textContent=history.cloudPrefix+versions.value;});
+      filename.textContent=history.cloudPrefix+versions.value;
+      parent.append(filename);
+    }
     if (cloud) {
       const download = btn(parent, "Unduh ke lokal", () => change("download", versions.value));
       versions.onchange = () => {

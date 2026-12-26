@@ -249,6 +249,53 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   };
 }
 
+const byId = id => document.getElementById(id);
+const linux = navigator.userAgent.includes("Linux") && window.__TAURI__?.core;
+const library = (action,path,title) => linux.invoke("library",{action,path,title});
+const manager = byId("libraryManager");
+function renderLibrary({folders,files,hidden}) {
+  const list = byId("manualList");
+  list.replaceChildren();
+  function entry(name, path, action) {
+    const line = element("div","","save-row");
+    const btn = element("button",action==="show"?"Tampilkan kembali":"Lupakan sumber");
+    btn.type="button";
+    btn.onclick=()=>changeLibrary(action,path);
+    line.append(element("code",name,"play-path"),btn);
+    list.append(line);
+  }
+  for (const folder of folders) entry(folder,folder,"forget");
+  for (const [file,title] of Object.entries(files)) entry(title+" · "+file,file,"forget");
+  for (const [id,name] of Object.entries(hidden)) entry("Disembunyikan · "+name,id,"show");
+}
+async function changeLibrary(action,path,title) {
+  const status=byId("libraryStatus");
+  status.textContent="";
+  try {
+    const data=await library(action,path,title);
+    renderLibrary(data);
+    if(action==="list")return;
+    if(action==="add"||action==="folder")byId("libraryForm").reset();
+    byId("gameTitle").hidden=byId("libraryKind").value==="folder";
+    await scan();
+    status.textContent=action==="forget"?"Sumber dilupakan. Game yang terdeteksi otomatis bisa tetap muncul.":"Pustaka diperbarui.";
+    if(action==="hide")feedback.textContent+=" Game disembunyikan. Buka Kelola pustaka untuk menampilkannya kembali.";
+  }catch(error){manager.open=true;status.textContent=String(error);status.scrollIntoView({block:"center"});}
+}
+if(linux){
+  manager.hidden=false;
+  manager.ontoggle=()=>{if(manager.open)void changeLibrary("list");};
+  const kind=byId("libraryKind"),path=byId("gameFile"),title=byId("gameTitle");
+  kind.onchange=()=>{title.hidden=kind.value==="folder";path.value="";title.value="";};
+  byId("browseGame").onclick=async()=>{
+    try{
+      const {folders:[selected]}=await library(kind.value==="folder"?"browseFolder":"browse");
+      if(selected){path.value=selected;if(!title.value)title.value=selected.split("/").pop().replace(/\.exe$/i,"");}
+    }catch(e){byId("libraryStatus").textContent=String(e);}
+  };
+  byId("libraryForm").onsubmit=e=>{e.preventDefault();void changeLibrary(kind.value,path.value,title.value);};
+}
+
 function gameCard({ launch, title, steam_app_id, store, installation, result }) {
   const card = element("article", "", "game");
   const heading = element("div", "", "game-heading");
@@ -263,6 +310,17 @@ function gameCard({ launch, title, steam_app_id, store, installation, result }) 
   }
 
   if (launch) launchControls(card, heading, launch, installation);
+  if (launch && linux) {
+    const remove=element("button","Hapus dari pustaka");
+    remove.onclick=()=>{
+      const dialog=byId("removeDialog");
+      byId("removeTitle").textContent="Hapus "+title+" dari pustaka?";
+      dialog.returnValue="";
+      dialog.onclose=()=>{if(dialog.returnValue==="yes")void changeLibrary("hide",launch.id,title);};
+      dialog.showModal();
+    };
+    card.append(remove);
+  }
   const details = document.createElement("details");
   const summary = element("summary", "");
   details.append(summary);

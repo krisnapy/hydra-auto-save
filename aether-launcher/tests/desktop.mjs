@@ -20,6 +20,7 @@ try {
       calls.push([action,args]);
       if(action==="launcher_version")return "2.0.0-alpha.8";
       if(action==="check_update")return {server:"2.0.0-alpha.9",available:"2.0.0-alpha.9",checked_at:1780000000};
+      if(action==="library")return {folders:[],files:{},hidden:args.action==="hide"?{pbz:"Phantom Blade Zero"}:{}};
       if(action==="sessions")return {};
       if(action==="runtime_hint")return true;
       if(action==="play")return {running:false,message:"Done"};
@@ -30,7 +31,8 @@ try {
       }]};
       if(action==="saves")switch(args.action){
         case "settings":return {connected,folder:"/game-backups"};
-        case "history":return {names:[name],pending:[]};
+        case "drivePath":return "OneDrive/Apps/Aether";
+        case "history":return {cloudPrefix:"Aether-local-test-",names:[name],pending:[]};
         case "backup":return "Backup lokal tersimpan.";
         case "restore":return "Dipulihkan";
         case "connect":return {url:"https://www.microsoft.com/link",code:"TEST",wait:0.2};
@@ -54,7 +56,7 @@ try {
   await click("Backup dan pemulihan");
   await click("Backup sekarang");
   await click("Pulihkan");
-  await click("Batal");
+  await page.locator("#restoreDialog button[value=no]").click();
   assert.equal(await page.evaluate(()=>calls.some(([,v])=>v.action==="restore")),false);
   await click("Pulihkan");
   await click("Pulihkan di sini");
@@ -63,10 +65,21 @@ try {
   await click("Hubungkan OneDrive");
   await click("Lihat versi OneDrive");
   await page.getByText("Sudah di lokal").waitFor();
+  await click("Lihat lokasi OneDrive");
+  await page.getByText("OneDrive/Apps/Aether",{exact:true}).waitFor();
+  await page.getByText(/^Aether-local-test-/).waitFor();
+  await page.locator("#libraryManager summary").click();
+  await page.locator("#gameTitle").fill("Other");
+  await page.locator("#gameFile").fill("/mnt/game.exe");
+  await click("Tambahkan");
+  await page.locator("#results").getByText("Hapus dari pustaka").click();
+  await page.locator("#removeDialog button[value=yes]").click();
+  await click("Tampilkan kembali");
   const calls=await page.evaluate(()=>window.calls);
   assert(calls.some(([k,v])=>k==="play" && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));
   assert(calls.some(([,v])=>v.action==="restore"&&v.path==="/prefix/ProjectPBZ/SaveGames"));
+  for(const op of ["add","hide","show"])assert(calls.some(([k,v])=>k==="library"&&v.action===op));
   assert.deepEqual(errors,[]);
   console.log("Desktop smoke passed");
 }finally{await browser.close();server.stop();}

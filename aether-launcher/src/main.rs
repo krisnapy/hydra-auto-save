@@ -21,6 +21,8 @@ mod discovery;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod launch;
 #[cfg(any(target_os = "linux", all(test, unix)))]
+mod library;
+#[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod manifest;
@@ -65,6 +67,7 @@ fn main() {
         updates::check_update,
         updates::install_update,
         backups::saves,
+        library::library,
         launch::runtime_hint,
         launch::play,
         launch::install_vcredist,

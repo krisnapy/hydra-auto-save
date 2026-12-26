@@ -165,7 +165,9 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
         .filter_map(local_mount)
         .filter(|path| path != home)
         .chain([home.join("Games"), home.join("games"), data.join("games")]);
-    let standalone = crate::standalone::scan(paths);
+    let prefs = crate::library::Library::read(data).unwrap_or_default();
+    let mut standalone = crate::standalone::scan(paths.chain(prefs.folders.iter().cloned()));
+    prefs.merge(&mut standalone);
     let mut libraries = BTreeSet::new();
     for root in &roots {
         libraries.extend(steam::libraries(root));
@@ -173,6 +175,13 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
     // Only consider runners from configured libraries, never arbitrary mounted disks.
     let mut catalog = crate::launch::Catalog::new(data, &roots, &libraries);
     libraries.extend(mounted_libraries(mounts, home));
+    libraries.extend(
+        prefs
+            .folders
+            .iter()
+            .filter(|p| p.join("steamapps").is_dir())
+            .cloned(),
+    );
     let profiles: Vec<_> = roots
         .iter()
         .chain(libraries.difference(&roots))
@@ -258,6 +267,7 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
         ));
     }
     // Unreal titles may store progress beside the game, outside the Wine prefix.
+    games.retain(|(g, _)| !prefs.hidden.contains_key(&g.launch.id));
     let manifest = crate::manifest::database(data);
     let ctx = crate::manifest::Context {
         native: [home, data, config],

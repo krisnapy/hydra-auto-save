@@ -22,6 +22,21 @@
         </div>
         <button id="scan" type="button">Periksa ulang</button>
       </header>
+      <details id="libraryManager" class="game" hidden>
+        <summary>Kelola pustaka · Tambah game atau folder</summary>
+        <form id="libraryForm" class="save-body">
+          <select id="libraryKind" aria-label="Jenis sumber"><option value="add">Game manual</option><option value="folder">Folder pustaka</option></select>
+          <input id="gameTitle" type="text" placeholder="Judul game" aria-label="Judul game">
+          <input id="gameFile" type="text" placeholder="/mnt/Games/Example/Game.exe" aria-label="Jalur file atau folder" required>
+          <div class="save-row"><button type="button" id="browseGame">Telusuri…</button><button>Tambahkan</button></div>
+        </form>
+        <p>Pilih .exe atau ELF untuk satu game, atau folder untuk dipindai setiap kali pustaka diperiksa. Melupakan sumber tidak menghapus file.</p>
+        <p id="libraryStatus" role="status"></p><div id="manualList"></div>
+      </details>
+      <dialog id="removeDialog" class="game"><form method="dialog" class="save-body">
+        <h2 id="removeTitle"></h2><p>Game akan disembunyikan sampai Anda menampilkannya kembali di Kelola pustaka. File game, prefix dan backup tetap tersimpan.</p>
+        <div class="save-row"><button value="no" autofocus>Batal</button><button value="yes">Hapus dari pustaka</button></div>
+      </form></dialog>
       <section class="update" aria-label="Pembaruan Aether">
         <div>
           <strong id="version">Aether Launcher</strong>
@@ -44,6 +59,8 @@
           <div class="save-row"><button id="choose">Pilih folder</button></div>
           <strong>OneDrive</strong>
           <p id="driveState"></p>
+          <code id="drivePath" class="play-path">OneDrive/Apps/[folder aplikasi]/Aether-[ID game]-[versi].aev</code>
+          <div><button id="locateDrive" hidden>Lihat lokasi OneDrive</button></div>
           <div class="save-row"><button id="connect">Hubungkan OneDrive</button></div>
           <div id="login" hidden>
             <code id="loginUrl"></code>

@@ -192,23 +192,26 @@ pub fn retry_pending() {
     });
 }
 
-fn choose() -> Result<Option<PathBuf>> {
+pub fn pick(folder: bool, title: &str) -> Result<Option<PathBuf>> {
     let mut cmd = if Path::new("/usr/bin/kdialog").is_file() {
         let mut c = Command::new("/usr/bin/kdialog");
         c.args([
-            "--getexistingdirectory",
+            if folder {
+                "--getexistingdirectory"
+            } else {
+                "--getopenfilename"
+            },
             ".",
             "--title",
-            "Pilih folder backup Aether",
+            title,
         ]);
         c
     } else {
         let mut c = Command::new("/usr/bin/zenity");
-        c.args([
-            "--file-selection",
-            "--directory",
-            "--title=Pilih folder backup Aether",
-        ]);
+        c.arg("--file-selection").arg(format!("--title={title}"));
+        if folder {
+            c.arg("--directory");
+        }
         c
     };
     let output = cmd
@@ -225,7 +228,7 @@ fn choose() -> Result<Option<PathBuf>> {
             .map_err(err)?
             .trim_end_matches('\n'),
     );
-    if !p.is_absolute() || !p.is_dir() {
+    if !p.is_absolute() || (if folder { !p.is_dir() } else { !p.is_file() }) {
         return Err("Pilih folder yang tersedia.".into());
     }
     Ok(Some(p.canonicalize().map_err(err)?))
@@ -276,7 +279,7 @@ fn run(action: &str, id: &str, path: &str, name: &str) -> Result<Value> {
             return Ok(reply);
         }
         "choose" => {
-            if let Some(folder) = choose()? {
+            if let Some(folder) = pick(true, "Pilih folder backup Aether")? {
                 if cfg.folder.as_ref() != Some(&folder) {
                     cfg.auto.clear();
                     cfg.pending.clear();
@@ -285,6 +288,7 @@ fn run(action: &str, id: &str, path: &str, name: &str) -> Result<Value> {
                 }
             }
         }
+        "drivePath" => return Ok(json!(Drive::connect(&cfg.account)?.location)),
         "settings" => {}
         _ => {
             let g = game(id)?;
@@ -308,7 +312,9 @@ fn run(action: &str, id: &str, path: &str, name: &str) -> Result<Value> {
                         .iter()
                         .filter(|n| cfg.pending.get(&format!("{key}/{n}")) == Some(&cfg.account))
                         .collect();
-                    return Ok(json!({"names":names,"auto":cfg.auto.get(id),"pending":pending}));
+                    return Ok(
+                        json!({"cloudPrefix":format!("Aether-{key}-"),"names":names,"auto":cfg.auto.get(id),"pending":pending}),
+                    );
                 }
                 "download" => {
                     Drive::connect(&cfg.account)?.download(&dir, key, name)?;
