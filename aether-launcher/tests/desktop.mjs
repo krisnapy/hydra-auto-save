@@ -39,7 +39,7 @@ try {
         return {source:metadataSources[provider]?"keyring":"none",id:metadataSources[provider],keyring_available:true};
       }
       if(action==="game_metadata")return {
-        story_seconds:64800, extras_seconds:90000, completion_seconds:122400, igdb_configured:true,
+        story_seconds:args.title === "Phantom Blade Zero" ? 64800 : 72000, extras_seconds:90000, completion_seconds:122400, igdb_configured:true,
         ...(args.title === "Phantom Blade Zero" ? {
           steam_app_id:4115450,
           description:"A martial arts action RPG.",
