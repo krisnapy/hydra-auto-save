@@ -267,6 +267,51 @@ fn igdb(
     Some(())
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct CompletionEstimate {
+    name: String,
+    main_seconds: Option<u64>,
+    extras_seconds: Option<u64>,
+    completion_seconds: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn game_completion(title: String) -> Result<Option<CompletionEstimate>, String> {
+    let Some(base) = https_endpoint(option_env!("AETHER_ESTIMATES_PROXY_URL")) else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let title = title.trim().chars().take(200).collect::<String>();
+        if normalized(&title).is_empty() {
+            return Ok(None);
+        }
+        let value = client()?
+            .get(format!("{base}/v1/estimates"))
+            .query(&[("title", &title)])
+            .timeout(Duration::from_secs(30))
+            .send()
+            .ok()
+            .and_then(json);
+        let estimate = value.and_then(|v| serde_json::from_value::<CompletionEstimate>(v).ok());
+        Ok(estimate.filter(|data| {
+            normalized(&data.name) == normalized(&title)
+                && [
+                    data.main_seconds,
+                    data.extras_seconds,
+                    data.completion_seconds,
+                ]
+                .into_iter()
+                .flatten()
+                .all(|seconds| (1..=36_000_000).contains(&seconds))
+                && (data.main_seconds.is_some()
+                    || data.extras_seconds.is_some()
+                    || data.completion_seconds.is_some())
+        }))
+    })
+    .await
+    .map_err(|_| "Estimasi tamat gagal dimuat.".to_string())?
+}
+
 #[tauri::command]
 pub async fn game_metadata(title: String, app: Option<u32>) -> Result<Metadata, String> {
     tauri::async_runtime::spawn_blocking(move || {

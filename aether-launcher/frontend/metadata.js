@@ -297,7 +297,7 @@ export function gameStats(game, card) {
   if (linux) {
     const details = lookup(game);
     const requested = revision;
-    void details.then(data => {
+    void details.then(async data => {
       if (!card.isConnected || requested !== revision) return;
       description.textContent = data.description || "Deskripsi belum tersedia.";
       app = data.steam_app_id ?? installedSteamApp(game);
@@ -308,7 +308,13 @@ export function gameStats(game, card) {
         status.textContent = "Judul ini belum cocok dengan katalog Steam.";
       }
 
-      const {story_seconds: main, extras_seconds: extras, completion_seconds: full} = data;
+      const estimate = await linux.invoke("game_completion", {
+        title: data.catalog_title || game.title,
+      }).catch(() => null);
+      if (!card.isConnected || requested !== revision) return;
+      const main = estimate ? estimate.main_seconds : data.story_seconds;
+      const extras = estimate ? estimate.extras_seconds : data.extras_seconds;
+      const full = estimate ? estimate.completion_seconds : data.completion_seconds;
       const best = main || extras || full;
       story.textContent = best ? duration(best) : "Belum tersedia";
       const rows = [];
@@ -324,7 +330,8 @@ export function gameStats(game, card) {
       }
       times.replaceChildren(...rows);
       times.hidden = !rows.length;
-      note.textContent = rows.length ? "Sumber IGDB" : "Estimasi belum tersedia di IGDB.";
+      note.textContent = estimate ? "Sumber HowLongToBeat melalui API.SH"
+        : rows.length ? "Sumber IGDB" : "Estimasi belum tersedia.";
     });
   }
   return update;

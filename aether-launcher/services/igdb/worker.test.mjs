@@ -51,3 +51,45 @@ test("proxy authorizes only Aether queries and caches the upstream result", asyn
   assert.equal((await invoke("game_time_to_beats", times)).status, 429);
   assert.equal(upstream.length, 3);
 });
+
+test("API.SH estimates require one exact title and expose only durations", async t => {
+  const stored = new Map();
+  const sent = [];
+  globalThis.caches = {default: {
+    match: async key => stored.get(key)?.clone(),
+    put: async (key, response) => { stored.set(key, response); },
+  }};
+  t.after(() => delete globalThis.caches);
+  const fixture = {
+    name: "The Witcher 3: Wild Hunt",
+    id: 1,
+    main_story_hours: 50.5,
+    main_extra_hours: 90,
+    completionist_hours: 165,
+    raw: "must not be returned",
+  };
+  let items = [{...fixture, name: "The Witcher 3: Blood and Wine", id: 2}, fixture];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    assert.equal(url.origin + url.pathname, "https://api.api.sh/howlongtobeat/v1/search");
+    assert.equal(request.headers["x-api-key"], "worker-secret");
+    sent.push(url.searchParams.get("q"));
+    return Response.json({items});
+  });
+  const limiter = {limit: async () => ({success: true})};
+  const env = {APISH_KEY: "worker-secret", APISH_CLIENT_RATE: limiter, UPSTREAM_RATE: limiter};
+  const invoke = query => worker.fetch(new Request(`https://proxy.test/v1/estimates?${query}`),
+    env, {waitUntil() {}});
+
+  assert.equal((await invoke("title=x&title=y")).status, 400);
+  const result = await invoke(new URLSearchParams({title: "The Witcher® 3: Wild Hunt"}));
+  assert.deepEqual(await result.json(), {
+    name: fixture.name, main_seconds: 181800, extras_seconds: 324000, completion_seconds: 594000,
+  });
+  assert.equal((await invoke(new URLSearchParams({title: fixture.name}))).status, 200);
+  assert.deepEqual(sent, [fixture.name]);
+
+  items = [{...fixture, name: "Elden Ring"}, {...fixture, id: 2, name: "Elden Ring™"}];
+  assert.equal(await (await invoke("title=Elden+Ring")).json(), null);
+  items = [{...fixture, name: "Game", main_story_hours: 0, main_extra_hours: -1, completionist_hours: null}];
+  assert.equal(await (await invoke("title=Game")).json(), null);
+});

@@ -47,6 +47,9 @@ try {
           banner:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_hero.jpg"
         } : {})
       };
+      if(action==="game_completion")return args.title === "Phantom Blade Zero" ? {
+        name:"Phantom Blade Zero", main_seconds:64800, extras_seconds:90000, completion_seconds:122400,
+      } : null;
       if(action==="game_achievements"){
         if(args.app !== 4115450 || args.id !== "pbz") throw new Error("Wrong game");
         return {progress_available:true,items:[{
@@ -120,7 +123,7 @@ try {
   await page.locator(".stats").getByText("18 jam",{exact:true}).waitFor();
 
   await page.getByText("A martial arts action RPG.").waitFor();
-  await page.getByText("Sumber IGDB").waitFor();
+  await page.getByText("Sumber HowLongToBeat melalui API.SH").waitFor();
   await page.getByText("25 jam",{exact:true}).waitFor();
   await page.getByText("34 jam", {exact:true}).waitFor();
   const settings = page.getByRole("dialog",{name:"Pengaturan game"});

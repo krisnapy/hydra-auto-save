@@ -52,9 +52,71 @@ async function readQuery(request) {
   }
 }
 
+function normalized(title) {
+  return title.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function toSeconds(hours) {
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 10000) return null;
+  return Math.max(1, Math.round(hours * 3600));
+}
+
+async function completion(request, url, env, ctx) {
+  if (request.method !== "GET") return error(405);
+  if (!env.APISH_KEY) return error(503);
+  const [param, ...rest] = url.searchParams;
+  if (param?.[0] !== "title" || rest.length) return error(400);
+  const title = param[1].replace(/[®™©]/gu, "").trim();
+  const key = normalized(title);
+  if (!key || [...title].length > 200 || /[\x00-\x1f\x7f]/u.test(title)) return error(400);
+
+  const client = request.headers.get("CF-Connecting-IP") || "unknown";
+  if (!(await env.APISH_CLIENT_RATE.limit({key: client})).success) return error(429);
+  const cacheKey = new URL(url.pathname, url.origin);
+  cacheKey.searchParams.set("title", key);
+  const cache = caches.default;
+  const cached = await cache.match(cacheKey.href);
+  if (cached) return cached;
+  if (!(await env.UPSTREAM_RATE.limit({key: "apish"})).success) return error(429);
+
+  const upstream = new URL("https://api.api.sh/howlongtobeat/v1/search");
+  upstream.searchParams.set("q", title);
+  const response = await fetch(upstream, {
+    headers: {"x-api-key": env.APISH_KEY, Accept: "application/json"},
+    redirect: "error",
+    signal: AbortSignal.timeout(25000),
+  });
+  let estimate = null;
+  if (response.status !== 404) {
+    if (!response.ok) return error(response.status === 429 ? 429 : 502);
+    const data = await response.json();
+    if (!Array.isArray(data.items)) return error(502);
+    const matches = data.items.filter(item => typeof item?.name === "string"
+      && Number.isSafeInteger(item.id) && item.id > 0
+      && normalized(item.name) === key);
+    const game = matches[0];
+    if (game && matches.every(item => item.id === game.id)) {
+      const main_seconds = toSeconds(game.main_story_hours);
+      const extras_seconds = toSeconds(game.main_extra_hours);
+      const completion_seconds = toSeconds(game.completionist_hours);
+      if (main_seconds || extras_seconds || completion_seconds) {
+        estimate = {name: game.name, main_seconds, extras_seconds, completion_seconds};
+      }
+    }
+  }
+  const reply = Response.json(estimate, {
+    headers: {"Cache-Control": estimate ? "public, max-age=86400" : "public, max-age=900"},
+  });
+  ctx.waitUntil(cache.put(cacheKey.href, reply.clone()).catch(() => {}));
+  return reply;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/v1/estimates") {
+      return completion(request, url, env, ctx).catch(() => error(502));
+    }
     const resource = url.pathname === "/v4/games" ? gamesQuery
       : url.pathname === "/v4/game_time_to_beats" ? timesQuery : null;
     if (!resource || url.search) return error(404);

@@ -116,23 +116,24 @@ Aether memuat poster dan hero dari CDN Steam untuk App ID yang terdeteksi. Untuk
 
 Nama, deskripsi, dan ikon achievement berasal dari katalog publik Steam. Aether membaca progres dari cache lokal Steam untuk profil terakhir atau dari `AppData/Roaming/GSE Saves/<AppID>/achievements.json` pada satu prefix game standalone yang cocok. Progres ditandai belum tersedia jika sumber lokal belum ada, formatnya berbeda, atau beberapa profil bertentangan. Aether tidak mengubah file progres atau menyinkronkannya ke Steam. Waktu bermain berasal dari sesi yang diluncurkan melalui Aether dan disimpan saat sesi selesai di `$XDG_DATA_HOME/aether-launcher/playtime.json` (atau `~/.local/share/aether-launcher/playtime.json`).
 
-Estimasi IGDB di detail game menampilkan cerita utama, cerita + konten sampingan, dan 100% saat datanya tersedia. Build dengan proxy Aether memuat angka otomatis. Build tanpa proxy masih mendukung kredensial IGDB pribadi melalui Pengaturan dan keyring Secret Service (`libsecret`).
+Detail game menampilkan estimasi cerita utama, cerita + konten sampingan, dan 100%. Build Linux dengan proxy Aether mengambil estimasi HowLongToBeat melalui API.SH saat detail dibuka. IGDB yang dikonfigurasi secara terpisah dapat menjadi sumber cadangan.
 
-Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats) dan [IGDB API](https://api-docs.igdb.com/#game-time-to-beat).
+Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats), [API.SH untuk HowLongToBeat](https://api.sh/docs/howlongtobeat-search) dan [IGDB API](https://api-docs.igdb.com/#game-time-to-beat).
 
-#### Deploy proxy IGDB
+#### Deploy proxy estimasi API.SH
 
-1. Daftarkan aplikasi Confidential di [Twitch Developer Console](https://dev.twitch.tv/console/apps).
-2. Dari `aether-launcher/services/igdb`, login ke Wrangler, unggah kredensial sebagai secret Worker, lalu deploy.
+1. Buat key di dashboard [API.SH](https://app.api.sh/). API.SH mengenakan satu kredit per pencarian yang diproses. Atur batas pemakaian yang sesuai untuk key ini.
+2. Dari `aether-launcher/services/igdb`, login ke Wrangler, deploy Worker, lalu masukkan API key pada prompt secret.
 
    ```sh
    npx wrangler login
-   npx wrangler secret put IGDB_CLIENT_ID
-   npx wrangler secret put IGDB_CLIENT_SECRET
    npx wrangler deploy
+   npx wrangler secret put APISH_KEY
    ```
 
-3. Isi variabel repository GitHub Actions `AETHER_IGDB_PROXY_URL` dengan URL dasar HTTPS yang dicetak Wrangler. Gunakan URL tanpa path.
-4. Jalankan workflow **Aether Launcher Linux packages**. Langkah **Check managed IGDB estimates** menguji pencarian The Witcher 3 dan memastikan proxy mengembalikan durasi sebelum membuat paket. Gunakan build dengan log `IGDB proxy: verified` untuk rilis yang mencakup estimasi otomatis.
+3. Isi variabel repository GitHub Actions `AETHER_ESTIMATES_PROXY_URL` dengan URL dasar HTTPS Worker tanpa path. Pengguna Aether tidak perlu mengisi API key.
+4. Jalankan workflow **Aether Launcher Linux packages**. Langkah **Check live API.SH estimates** menguji ketiga durasi The Witcher 3: Wild Hunt. Gunakan paket untuk rilis estimasi otomatis setelah langkah tersebut mencatat `API.SH estimates: verified for The Witcher 3: Wild Hunt`.
 
-Worker memproses dua kueri tetap Aether, menyimpan token Twitch di server, dan melakukan cache respons. Batas laju Worker berlaku per lokasi Cloudflare. IGDB tetap menerapkan kuota global untuk kredensial aplikasi.
+Worker hanya mengembalikan judul dan durasi dalam detik dari kecocokan judul yang unik. Respons disimpan di cache Cloudflare, dan batas laju Worker berlaku per lokasi Cloudflare.
+
+Untuk memakai IGDB sebagai cadangan, simpan `IGDB_CLIENT_ID` dan `IGDB_CLIENT_SECRET` sebagai secret Worker dan isi variabel `AETHER_IGDB_PROXY_URL`. Kredensial IGDB pribadi tetap bisa dikonfigurasi melalui Pengaturan dan keyring Secret Service (`libsecret`).

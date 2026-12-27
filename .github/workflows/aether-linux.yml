@@ -53,21 +53,22 @@ jobs:
           test -s target/seed.gz
           echo "AETHER_SEED=$PWD/target/seed.gz" >> "$GITHUB_ENV"
 
-      - name: Test IGDB proxy
+      - name: Test metadata proxy
         run: node --test services/igdb/worker.test.mjs
 
-      - name: Check managed IGDB estimates
+      - name: Check live API.SH estimates
         env:
-          AETHER_IGDB_PROXY_URL: ${{ vars.AETHER_IGDB_PROXY_URL }}
+          AETHER_ESTIMATES_PROXY_URL: ${{ vars.AETHER_ESTIMATES_PROXY_URL }}
         run: |
-          if [[ -n "${AETHER_IGDB_PROXY_URL:-}" ]]; then
+          if [[ -n "${AETHER_ESTIMATES_PROXY_URL:-}" ]]; then
             node services/igdb/check.mjs
           else
-            echo "::notice::IGDB proxy missing. This build has no managed estimates."
+            echo "::notice::API.SH proxy URL missing. This build has no managed estimates."
           fi
 
       - name: Build Linux executable
         env:
+          AETHER_ESTIMATES_PROXY_URL: ${{ vars.AETHER_ESTIMATES_PROXY_URL }}
           AETHER_IGDB_PROXY_URL: ${{ vars.AETHER_IGDB_PROXY_URL }}
           AETHER_V2_ONEDRIVE_CLIENT_ID: ${{ secrets.AETHER_V2_ONEDRIVE_CLIENT_ID }}
         run: |

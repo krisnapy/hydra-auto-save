@@ -13,3 +13,8 @@ simple = { limit = 20, period = 60 }
 name = "UPSTREAM_RATE"
 namespace_id = "1102"
 simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "APISH_CLIENT_RATE"
+namespace_id = "1103"
+simple = { limit = 8, period = 60 }
