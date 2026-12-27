@@ -2,10 +2,10 @@ use crate::{keyvalues, linux, metadata, save_locations};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     fs::File,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::Instant,
 };
@@ -33,6 +33,8 @@ struct Row {
 pub struct Achievements {
     items: Vec<Row>,
     progress_available: bool,
+    progress_hint: Option<&'static str>,
+    progress_candidates: BTreeSet<PathBuf>,
 }
 
 type CatalogCache = HashMap<u32, (Instant, Vec<Definition>)>;
@@ -217,9 +219,16 @@ fn read_steam_progress(root: &Path, app: u32) -> Option<HashSet<String>> {
     Some(unlocked)
 }
 
-fn standalone_progress(id: &str, app: u32) -> Option<HashSet<String>> {
+fn standalone_progress(id: &str, app: u32) -> Result<HashSet<String>, &'static str> {
     let mut files = HashSet::new();
-    for prefix in crate::launch::achievement_prefixes(id) {
+    let prefixes = crate::launch::achievement_prefixes(id);
+    if !prefixes
+        .iter()
+        .any(|prefix| prefix.join("drive_c/users").is_dir())
+    {
+        return Err("Prefix game belum ditemukan. Periksa runner di pengaturan peluncuran game.");
+    }
+    for prefix in prefixes {
         let users = prefix.join("drive_c/users");
         for entry in std::fs::read_dir(users)
             .into_iter()
@@ -236,32 +245,76 @@ fn standalone_progress(id: &str, app: u32) -> Option<HashSet<String>> {
                 .join(app.to_string())
                 .join("achievements.json");
             if path.is_file() && save_locations::inside(&prefix, &path) {
-                files.insert(path.canonicalize().ok()?);
+                if let Ok(path) = path.canonicalize() {
+                    files.insert(path);
+                }
             }
         }
     }
-    if files.len() != 1 {
-        return None;
-    }
-    let contents = bounded(File::open(files.into_iter().next()?).ok()?)?;
-    let data: Value = serde_json::from_slice(&contents).ok()?;
-    let records = data.as_object()?;
+    let path =
+        match files.len() {
+            0 => return Err("File progres kompatibel tidak ditemukan di prefix Aether."),
+            1 => files.into_iter().next().unwrap(),
+            _ => return Err(
+                "Ada beberapa file progres di prefix Aether. Profil aktif belum bisa ditentukan.",
+            ),
+        };
+    let invalid =
+        "File progres ditemukan, tetapi formatnya belum didukung atau filenya tidak dapat dibaca.";
+    let contents = bounded(File::open(path).map_err(|_| invalid)?).ok_or(invalid)?;
+    let data: Value = serde_json::from_slice(&contents).map_err(|_| invalid)?;
+    let records = data.as_object().ok_or(invalid)?;
     if !records.values().all(|item| item["earned"].is_boolean()) {
-        return None;
+        return Err(invalid);
     }
-    Some(
-        records
-            .iter()
-            .filter(|(_, item)| item["earned"].as_bool() == Some(true))
-            .map(|(id, _)| id.clone())
-            .collect(),
-    )
+    Ok(records
+        .iter()
+        .filter(|(_, item)| item["earned"].as_bool() == Some(true))
+        .map(|(id, _)| id.clone())
+        .collect())
 }
 
-fn progress(app: u32, id: &str) -> Option<HashSet<String>> {
-    if id != format!("steam-{app}") {
-        return standalone_progress(id, app);
+fn progress_candidates(roots: Vec<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut candidates = BTreeSet::new();
+    for root in roots {
+        let mut folders = VecDeque::from([(root, 0)]);
+        let mut remaining = 2048;
+        while let Some((folder, depth)) = folders.pop_front() {
+            if remaining == 0 || candidates.len() == 12 {
+                break;
+            }
+            for entry in std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .take(remaining)
+            {
+                remaining -= 1;
+                let Ok(entry) = entry else { continue };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() && depth < 8 {
+                    folders.push_back((entry.path(), depth + 1));
+                } else if kind.is_file() {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    if name == "achievements.json"
+                        || name == "achievements.ini"
+                        || name == "achievements.txt"
+                        || name.starts_with("usergamestats_") && name.ends_with(".bin")
+                    {
+                        candidates.insert(entry.path());
+                        if candidates.len() == 12 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
+    candidates
+}
+
+fn steam_progress(app: u32) -> Option<HashSet<String>> {
     let home = std::env::home_dir()?;
     let data = linux::xdg("XDG_DATA_HOME", &home.join(".local/share"));
     let mut entries = linux::steam_roots(&home, &data)
@@ -275,9 +328,23 @@ fn progress(app: u32, id: &str) -> Option<HashSet<String>> {
 pub async fn game_achievements(app: u32, id: String) -> Result<Achievements, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let items = catalog(app).ok_or("Katalog achievement Steam belum tersedia.")?;
-        let unlocked = progress(app, &id);
+        let (unlocked, progress_hint) = if id == format!("steam-{app}") {
+            (steam_progress(app), None)
+        } else {
+            match standalone_progress(&id, app) {
+                Ok(items) => (Some(items), None),
+                Err(hint) => (None, Some(hint)),
+            }
+        };
+        let progress_candidates = if !items.is_empty() && progress_hint.is_some() {
+            progress_candidates(crate::launch::achievement_search_roots(&id))
+        } else {
+            BTreeSet::new()
+        };
         Ok(Achievements {
             progress_available: unlocked.is_some(),
+            progress_hint,
+            progress_candidates,
             items: items
                 .into_iter()
                 .map(|definition| Row {

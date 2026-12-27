@@ -52,6 +52,9 @@ try {
           id:"WIN",name:"First victory",description:"Win the first duel.",
           icon:"https://shared.steamstatic.com/community_assets/images/apps/4115450/first.jpg",
           unlocked:true,
+        },{
+          id:"SECRET",name:"Secret duel",description:"Find the hidden opponent.",
+          hidden:true, unlocked:false,
         }]};
       }
       if(action==="sessions")return {};
@@ -120,7 +123,14 @@ try {
   await unlocked.getByText("Terbuka", {exact:true}).waitFor();
   assert.equal(await unlocked.locator("img").count(),1);
   assert.equal(await page.locator(".achievement-list input").count(),0);
-  await page.getByText("1 / 1",{exact:true}).waitFor();
+  await page.getByText("1 / 2",{exact:true}).waitFor();
+  const secret = page.getByText("Achievement tersembunyi",{exact:true});
+  await secret.waitFor();
+  await click("Tampilkan spoiler achievement");
+  await page.getByText("Secret duel",{exact:true}).waitFor();
+  await page.getByText("Find the hidden opponent.",{exact:true}).waitFor();
+  await click("Tampilkan spoiler achievement");
+  await secret.waitFor();
   await page.getByText("Milestone Aether",{exact:true}).click();
   await page.getByText("Bermain 1 jam · Terbuka",{exact:true}).waitFor();
   if (process.env.PREVIEW) {

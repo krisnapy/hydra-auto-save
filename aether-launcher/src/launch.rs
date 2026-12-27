@@ -148,6 +148,20 @@ pub(crate) fn achievement_prefixes(id: &str) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+pub(crate) fn achievement_search_roots(id: &str) -> Vec<PathBuf> {
+    let targets = TARGETS.lock().unwrap();
+    let Some(target) = targets.values().find(|target| target.id == id) else {
+        return Vec::new();
+    };
+    let base = target.data.join("prefixes").join(id);
+    let mut roots = vec![target.file.parent().unwrap_or(&target.root).to_path_buf()];
+    if roots[0] != target.root {
+        roots.push(target.root.clone());
+    }
+    roots.extend(["umu", "pfx", "wine"].map(|name| base.join(name).join("drive_c/users")));
+    roots
+}
+
 #[derive(Clone, Serialize)]
 pub struct Session {
     running: bool,

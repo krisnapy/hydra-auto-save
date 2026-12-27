@@ -166,47 +166,78 @@ export function gameStats(game, card) {
   const note = document.createElement("p");
   note.textContent = "Memuat estimasi IGDB…";
   note.hidden = !linux;
+  const diagnosis = document.createElement("details");
+  const diagnosisTitle = document.createElement("summary");
+  diagnosisTitle.textContent = "File yang perlu diperiksa";
+  const diagnosisPaths = document.createElement("ul");
+  diagnosis.append(diagnosisTitle, diagnosisPaths);
+  diagnosis.hidden = true;
   let app;
   let pending = false;
   let requestedPlaytime;
+  let items = [];
+  let showSpoilers = false;
+  const spoiler = document.createElement("button");
+  spoiler.type = "button";
+  spoiler.textContent = "Tampilkan spoiler achievement";
+  spoiler.setAttribute("aria-pressed", "false");
+  spoiler.hidden = true;
+  spoiler.onclick = () => {
+    showSpoilers = !showSpoilers;
+    spoiler.setAttribute("aria-pressed", String(showSpoilers));
+    renderAchievements();
+  };
+
+  function renderAchievements() {
+    list.replaceChildren(...items.map(item => {
+      const row = document.createElement("li");
+      row.className = "achievement-row";
+      const hidden = item.hidden && !item.unlocked && !showSpoilers;
+      const source = item.unlocked ? item.icon : item.locked_icon;
+      if (source && !hidden) {
+        const image = document.createElement("img");
+        image.src = source;
+        image.alt = "";
+        image.loading = "lazy";
+        row.append(image);
+      }
+      const details = document.createElement("div");
+      const title = document.createElement("strong");
+      const description = document.createElement("span");
+      const state = document.createElement("small");
+      title.textContent = hidden ? "Achievement tersembunyi" : item.name;
+      description.textContent = hidden ? "" : item.description;
+      state.textContent = item.unlocked === null ? "Progres belum diketahui"
+        : item.unlocked ? "Terbuka" : "Terkunci";
+      details.append(title, description, state);
+      row.append(details);
+      return row;
+    }));
+  }
   async function loadAchievements() {
     if (!box.open || !app || pending) return;
     pending = true;
     requestedPlaytime = timeFor(game);
     status.textContent = "Memuat achievement…";
+    diagnosis.hidden = true;
     try {
-      const {items, progress_available: available} = await linux.invoke("game_achievements", {
+      const {items: fetched, progress_available: available, progress_hint: hint, progress_candidates: candidates = []} = await linux.invoke("game_achievements", {
         app, id: game.launch?.id ?? "",
       });
       if (!card.isConnected) return;
+      items = fetched;
       status.textContent = !items.length ? "Game ini belum memiliki daftar achievement di Steam."
-        : available ? "Progres dari perangkat ini." : "Progres lokal belum tersedia.";
+        : available ? "Progres dari perangkat ini." : hint || "Progres lokal belum tersedia.";
       achievement.textContent = available && items.length
         ? `${items.filter(item => item.unlocked).length} / ${items.length}` : "—";
-      list.replaceChildren(...items.map(item => {
+      diagnosisPaths.replaceChildren(...candidates.map(path => {
         const row = document.createElement("li");
-        row.className = "achievement-row";
-        const hidden = item.hidden && !item.unlocked;
-        const source = item.unlocked ? item.icon : item.locked_icon;
-        if (source) {
-          const image = document.createElement("img");
-          image.src = source;
-          image.alt = "";
-          image.loading = "lazy";
-          row.append(image);
-        }
-        const details = document.createElement("div");
-        const title = document.createElement("strong");
-        const description = document.createElement("span");
-        const state = document.createElement("small");
-        title.textContent = hidden ? "Achievement tersembunyi" : item.name;
-        description.textContent = hidden ? "" : item.description;
-        state.textContent = item.unlocked === null ? "Progres belum diketahui"
-          : item.unlocked ? "Terbuka" : "Terkunci";
-        details.append(title, description, state);
-        row.append(details);
+        row.textContent = path;
         return row;
       }));
+      diagnosis.hidden = candidates.length === 0;
+      spoiler.hidden = !items.some(item => item.hidden && !item.unlocked);
+      renderAchievements();
     } catch {
       if (card.isConnected) status.textContent = "Katalog achievement Steam belum tersedia.";
     } finally {
@@ -226,7 +257,7 @@ export function gameStats(game, card) {
   const activityTitle = document.createElement("summary");
   activityTitle.textContent = "Milestone Aether";
   activity.append(activityTitle, automatic);
-  content.append(status, list, activity);
+  content.append(status, diagnosis, spoiler, list, activity);
   box.append(summary, content);
   card.querySelector(".game-heading").after(stats, note);
   card.append(box);
