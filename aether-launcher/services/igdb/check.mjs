@@ -4,6 +4,7 @@ try {
   const base = new URL(process.env.AETHER_ESTIMATES_PROXY_URL);
   assert.equal(base.protocol, "https:");
   assert(!base.username && !base.password && !base.search && !base.hash);
+  assert.equal(base.pathname, "/", "AETHER_ESTIMATES_PROXY_URL must contain the Worker origin only");
   const title = "The Witcher 3: Wild Hunt";
   const url = new URL(`${base.href.replace(/\/+$/, "")}/v1/estimates`);
   url.searchParams.set("title", title);
@@ -11,6 +12,10 @@ try {
     redirect: "error",
     signal: AbortSignal.timeout(35000),
   });
+  if (response.status === 404 && response.headers.get("content-type")?.includes("application/json")) {
+    const error = await response.json().catch(() => null);
+    assert(error?.error !== 404, "The configured Worker has no /v1/estimates route. Deploy the current Worker source.");
+  }
   assert(response.ok, `API.SH proxy returned HTTP ${response.status}`);
   const estimate = await response.json();
   const normalized = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");

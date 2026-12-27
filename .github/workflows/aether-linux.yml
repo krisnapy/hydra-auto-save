@@ -32,6 +32,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Test metadata proxy
+        run: node --test services/igdb/worker.test.mjs
+
+      - name: Check live API.SH estimates
+        env:
+          AETHER_ESTIMATES_PROXY_URL: ${{ vars.AETHER_ESTIMATES_PROXY_URL }}
+        run: |
+          if [[ -n "${AETHER_ESTIMATES_PROXY_URL:-}" ]]; then
+            node services/igdb/check.mjs
+          else
+            echo "::notice::API.SH proxy URL missing. This build has no managed estimates."
+          fi
+
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
@@ -52,19 +65,6 @@ jobs:
           dbus-run-session -- /usr/bin/python3 tests/power.py
           test -s target/seed.gz
           echo "AETHER_SEED=$PWD/target/seed.gz" >> "$GITHUB_ENV"
-
-      - name: Test metadata proxy
-        run: node --test services/igdb/worker.test.mjs
-
-      - name: Check live API.SH estimates
-        env:
-          AETHER_ESTIMATES_PROXY_URL: ${{ vars.AETHER_ESTIMATES_PROXY_URL }}
-        run: |
-          if [[ -n "${AETHER_ESTIMATES_PROXY_URL:-}" ]]; then
-            node services/igdb/check.mjs
-          else
-            echo "::notice::API.SH proxy URL missing. This build has no managed estimates."
-          fi
 
       - name: Build Linux executable
         env:
