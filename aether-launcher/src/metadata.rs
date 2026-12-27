@@ -285,6 +285,7 @@ pub async fn game_completion(title: String) -> Result<Option<CompletionEstimate>
         if normalized(&title).is_empty() {
             return Ok(None);
         }
+        let base = base.strip_suffix("/v1/estimates").unwrap_or(base);
         let value = client()?
             .get(format!("{base}/v1/estimates"))
             .query(&[("title", &title)])

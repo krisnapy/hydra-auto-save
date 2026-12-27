@@ -4,9 +4,10 @@ try {
   const base = new URL(process.env.AETHER_ESTIMATES_PROXY_URL);
   assert.equal(base.protocol, "https:");
   assert(!base.username && !base.password && !base.search && !base.hash);
-  assert.equal(base.pathname, "/", "AETHER_ESTIMATES_PROXY_URL must contain the Worker origin only");
+  assert(["/", "/v1/estimates"].includes(base.pathname.replace(/\/+$/, "") || "/"),
+    "Use the HTTPS Worker URL with no path or with /v1/estimates");
   const title = "The Witcher 3: Wild Hunt";
-  const url = new URL(`${base.href.replace(/\/+$/, "")}/v1/estimates`);
+  const url = new URL("/v1/estimates", base);
   url.searchParams.set("title", title);
   const response = await fetch(url, {
     redirect: "error",
