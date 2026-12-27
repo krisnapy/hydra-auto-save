@@ -15,6 +15,7 @@ try {
   await page.addInitScript(()=>{
     const calls=window.calls=[];
     let connected=false,hidden={};
+    const metadataSources = {};
     const name="1780000000000-"+"a".repeat(64)+".aev";
     window.__TAURI__={core:{async invoke(action,args={}){
       calls.push([action,args]);
@@ -22,7 +23,20 @@ try {
       if(action==="check_update")return {server:"2.0.0-alpha.9",available:"2.0.0-alpha.9",checked_at:1780000000};
       if(action==="library")return {folders:[],files:{},hidden:args.action==="hide"?(hidden={pbz:"Phantom Blade Zero"}):hidden};
       if(action==="playtimes")return {pbz:{seconds:3750,sessions:5}};
-      if(action==="game_metadata")return {story_seconds:72000, achievements:[{name:"First victory",unlocked:true}],personal:true,igdb_configured:true};
+      if(action==="metadata_setup"){
+        const {provider,action:operation,id,secret} = args;
+        if(operation==="save"){
+          if(secret==="bad") throw new Error("Koneksi ditolak");
+          metadataSources[provider] = id;
+        }
+        if(operation==="clear") delete metadataSources[provider];
+        return {source:metadataSources[provider]?"keyring":"none",id:metadataSources[provider],keyring_available:true};
+      }
+      if(action==="game_metadata")return {
+        story_seconds:metadataSources.igdb ? 72000 : null,
+        achievements:metadataSources.steam ? [{name:"First victory",unlocked:true}] : [],
+        personal:!!metadataSources.steam,igdb_configured:!!metadataSources.igdb
+      };
       if(action==="sessions")return {};
       if(action==="runtime_hint")return true;
       if(action==="play")return {running:true,message:"Playing"};
@@ -63,6 +77,25 @@ try {
   await click("Achievement");
   await click("Buka pustaka");
   await click("Pengaturan");
+  await page.locator("#metadataSettings summary").click();
+  const steamForm = page.locator('[data-provider="steam"]');
+  const igdbForm = page.locator('[data-provider="igdb"]');
+  await steamForm.getByText("Belum dikonfigurasi.").waitFor();
+  await steamForm.getByLabel("SteamID64").fill("76561197960271872");
+  await steamForm.getByLabel("Steam Web API key").fill("testSteamKey");
+  await click("Simpan Steam");
+  await steamForm.getByText("Tersimpan di keyring.",{exact:false}).waitFor();
+  assert.equal(await steamForm.getByLabel("Steam Web API key").inputValue(),"");
+  await click("Tes Steam");
+  await steamForm.getByText("Tes koneksi berhasil.",{exact:false}).waitFor();
+  await igdbForm.getByLabel("Client ID",{exact:true}).fill("testClient");
+  await igdbForm.getByLabel("Client Secret",{exact:true}).fill("testSecret");
+  await click("Simpan IGDB");
+  await igdbForm.getByText("Tersimpan di keyring.",{exact:false}).waitFor();
+  await igdbForm.getByLabel("Client ID",{exact:true}).fill("testClient");
+  await igdbForm.getByLabel("Client Secret",{exact:true}).fill("bad");
+  await click("Simpan IGDB");
+  await igdbForm.getByText("Koneksi ditolak",{exact:false}).waitFor();
   await page.locator("#checkUpdate").click();
   await page.getByText(/Server 2.0.0-alpha.9/).waitFor();
   await click("Pustaka");
@@ -110,6 +143,14 @@ try {
   await page.locator("#removeDialog button[value=yes]").click();
   await click("Kelola pustaka");
   await click("Tampilkan kembali");
+  await page.locator("#closeManager").click();
+  await click("Pengaturan");
+  await click("Hapus IGDB");
+  await igdbForm.getByText("Belum dikonfigurasi.").waitFor();
+  await click("Pustaka");
+  await click("Detail game");
+  await page.getByText("Estimasi memakai IGDB jika terhubung.").waitFor();
+  assert.equal(await page.getByText("20 jam",{exact:true}).count(),0);
   const calls=await page.evaluate(()=>window.calls);
   assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));

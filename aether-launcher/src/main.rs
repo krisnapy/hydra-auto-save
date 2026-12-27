@@ -86,6 +86,7 @@ fn main() {
         launch::install_vcredist,
         launch::sessions,
         metadata::game_metadata,
+        metadata::metadata_setup,
         playtime::playtimes
     ]);
     #[cfg(not(any(target_os = "linux", all(test, unix))))]

@@ -131,9 +131,21 @@ export function libraryView(render) {
       $("search").select();
     }
   });
+  function secondaryLists() {
+    $("backupGames").replaceChildren(...games.map(g => item(g,"backupItem")));
+    const steam = games.filter(g => g.steam_app_id);
+    $("achievementGames").replaceChildren(...steam.map(g => item(g,"achievementItem")));
+    if (!games.length) $("backupGames").textContent = "Belum ada game terdeteksi.";
+    if (!steam.length) $("achievementGames").textContent = "Belum ada game dengan App ID Steam.";
+  }
   onPlaytime(draw);
   return {
     navigate,
+    refreshMetadata() {
+      selected = undefined;
+      overview();
+      secondaryLists();
+    },
     refreshArtwork(game) {
       if (game === featured) artwork(game, $("heroArt"), "banner");
       draw();
@@ -159,11 +171,7 @@ export function libraryView(render) {
         if (!selected && page === "details") navigate("library");
       }
       overview();
-      $("backupGames").replaceChildren(...games.map(g => item(g,"backupItem")));
-      const steam = games.filter(g => g.steam_app_id);
-      $("achievementGames").replaceChildren(...steam.map(g => item(g,"achievementItem")));
-      if (!steam.length) $("achievementGames").textContent = "Belum ada game dengan App ID Steam.";
-      if (!games.length) $("backupGames").textContent = "Belum ada game terdeteksi.";
+      secondaryLists();
     }
   };
 }

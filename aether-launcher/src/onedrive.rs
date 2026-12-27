@@ -39,19 +39,23 @@ fn client() -> Result<Client> {
         .map_err(|_| NET.into())
 }
 fn vault(action: &str, token: Option<&str>) -> Result<String> {
+    secret_service("onedrive", action, token)
+}
+
+pub(crate) fn secret_service(service: &str, action: &str, token: Option<&str>) -> Result<String> {
     let mut cmd = Command::new("/usr/bin/secret-tool");
     cmd.arg(action)
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("LD_PRELOAD");
     if token.is_some() {
-        cmd.arg("--label=Aether Launcher OneDrive");
+        cmd.arg(format!("--label=Aether Launcher · {service}"));
     }
     let mut proc = cmd
         .args([
             "application",
             "com.aetherlauncher.desktop",
             "service",
-            "onedrive",
+            service,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

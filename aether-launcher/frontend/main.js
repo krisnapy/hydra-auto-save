@@ -1,4 +1,4 @@
-import {artwork, gameStats, loadPlaytimes, onPlaytime} from "./metadata.js";
+import {artwork, gameStats, loadPlaytimes, onPlaytime, setupMetadata} from "./metadata.js";
 import {libraryView} from "./library.js";
 import {setupSaves,resetSaves,savePanel} from "./saves.js";
 const button = document.querySelector("#scan");
@@ -520,3 +520,4 @@ async function setupUpdates() {
 }
 void setupUpdates();
 void setupSaves();
+setupMetadata(() => view.refreshMetadata());

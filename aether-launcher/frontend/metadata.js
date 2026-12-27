@@ -1,5 +1,6 @@
 const steam = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps";
 const metadata = new Map();
+let revision = 0;
 let playtimes = {};
 let storageReady = false;
 const listeners = new Set();
@@ -122,11 +123,80 @@ export function gameStats(game, card, onArtwork) {
   const id = key(game);
   const cached = metadata.get(id);
   if (cached && Date.now() - cached.at < 900000) queueMicrotask(() => render(cached));
-  else linux.invoke("game_metadata", {title:game.title, app:game.steam_app_id ?? null})
+  else {
+    const requested = revision;
+    linux.invoke("game_metadata", {title:game.title, app:game.steam_app_id ?? null})
     .then(data => {
+      if (requested !== revision) return;
       metadata.set(id, {...data, at:Date.now()});
       render(data);
     })
-    .catch(() => { if (card.isConnected) render({}); });
+    .catch(() => { if (requested === revision && card.isConnected) render({}); });
+  }
   return update;
+}
+
+export function setupMetadata(refresh) {
+  if (!linux) return;
+  const panel = document.getElementById("metadataSettings");
+  panel.hidden = false;
+  const forms = [...panel.querySelectorAll("form")];
+  const actions = forms.map(form => {
+    const id = form.elements.namedItem("id");
+    const secret = form.elements.namedItem("secret");
+    const status = form.querySelector('[role="status"]');
+    const save = form.querySelector('[type="submit"]');
+    const test = form.querySelector('[data-action="test"]');
+    const clear = form.querySelector('[data-action="clear"]');
+    let busy = false;
+    let keyring = true;
+
+    async function run(action) {
+      if (busy) return;
+      const entered = id.value.trim() || secret.value;
+      if ((action === "save" || action === "test" && entered) && (!id.value.trim() || !secret.value)) {
+        status.textContent = "Isi ID dan kunci. Untuk mengetes kredensial yang sudah tersimpan, kosongkan kedua kolom.";
+        return;
+      }
+      busy = true;
+      for (const control of form.elements) control.disabled = true;
+      status.textContent = "Memeriksa…";
+      try {
+        const send = action === "save" || action === "test" && entered;
+        const reply = await linux.invoke("metadata_setup", {
+          provider: form.dataset.provider,
+          action,
+          id: send ? id.value : null,
+          secret: send ? secret.value : null,
+        });
+        keyring = reply.keyring_available;
+        clear.hidden = reply.source !== "keyring";
+        id.placeholder = reply.id || (form.dataset.provider === "steam" ? "17 angka" : "");
+        const source = reply.source === "keyring" ? "Tersimpan di keyring." :
+          reply.source === "environment" ? "Aktif dari pengaturan lingkungan lama." : "Belum dikonfigurasi.";
+        status.textContent = (action === "test" || action === "save" ? "Tes koneksi berhasil. " : "") + source +
+          (keyring ? "" : " Pasang libsecret (secret-tool) untuk menyimpan di keyring.");
+        if (action === "save" || action === "clear") {
+          form.reset();
+          revision++;
+          metadata.clear();
+          refresh();
+        }
+      } catch (error) {
+        status.textContent = String(error);
+      } finally {
+        secret.value = "";
+        for (const control of form.elements) control.disabled = false;
+        save.disabled = !keyring;
+        busy = false;
+      }
+    }
+    form.onsubmit = event => { event.preventDefault(); void run("save"); };
+    test.onclick = () => run("test");
+    clear.onclick = () => run("clear");
+    return run;
+  });
+  panel.ontoggle = () => {
+    if (panel.open) for (const run of actions) void run("status");
+  };
 }
