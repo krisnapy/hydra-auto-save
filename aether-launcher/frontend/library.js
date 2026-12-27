@@ -8,6 +8,7 @@ const icons = {
   plus: "M12 5v14M5 12h14",
   refresh: "M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 16-1M20 15a8.5 8.5 0 0 1-16 1",
   play: "M6 4v16l14-8z",
+  arrow: "M5 12h14m-6-6 6 6-6 6",
   back: "M21 12H3l7-7M3 12l7 7",
 };
 const $ = id => document.getElementById(id);
@@ -67,20 +68,31 @@ export function libraryView(render) {
     btn.title = g.title;
     const title = document.createElement("strong");
     title.textContent = g.title;
-    btn.append(art,title);
+    btn.append(art);
+    const content = type === "tile" ? document.createElement("span") : btn;
+    if (type === "tile") {
+      content.className = "tile-content";
+      btn.append(content);
+      const arrow = document.createElement("span");
+      arrow.className = "tile-arrow";
+      arrow.setAttribute("aria-hidden","true");
+      arrow.textContent = "↗";
+      art.append(arrow);
+    }
+    content.append(title);
     artwork(g, art, "cover", true);
     if (type === "tile" || type === "backupItem") {
       const label = document.createElement("small");
       const candidate = ready(g) && g.result.locations.every(l => l.source === "candidate");
       label.textContent = candidate ? "Kandidat lokasi save" : ready(g) ? "Lokasi save ditemukan" : "Cek lokasi save";
       if (ready(g) && !candidate) label.className = "found";
-      btn.append(label);
+      content.append(label);
       const seconds = timeFor(g);
       if (type === "tile" && seconds > 0) {
         const time = document.createElement("small");
         time.className = "tile-time";
         time.textContent = duration(seconds) + " di Aether";
-        btn.append(time);
+        content.append(time);
       }
     }
     btn.onclick = () => open(g, type === "backupItem" ? "backup" : type === "achievementItem" ? "achievements" : "library");

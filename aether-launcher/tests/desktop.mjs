@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch(req){
   const file = new URL(req.url).pathname.slice(1) || "index.html";
-  return ["index.html","main.js","saves.js","style.css","library.js","metadata.js","summit.svg","orbit.svg","city.svg"].includes(file) ?
+  return ["index.html","main.js","saves.js","style.css","library.js","metadata.js","logo.png","summit.svg","orbit.svg","city.svg"].includes(file) ?
     new Response(Bun.file(new URL("../frontend/"+file, import.meta.url))) : new Response("",{status:404});
 }});
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH});
@@ -104,7 +104,10 @@ try {
   await page.getByText("20 jam",{exact:true}).waitFor();
   await page.locator(".achievement-list summary").click();
   await page.getByText("First victory · Terbuka",{exact:true}).waitFor();
-  if(process.env.PREVIEW) await page.screenshot({fullPage:true,path:"/private/tmp/aether-detail.png"});
+  if (process.env.PREVIEW) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({path:"/private/tmp/aether-detail.png"});
+  }
   await page.locator(".overlay-panel summary").click();
   await page.getByLabel("Overlay saat bermain").selectOption("2");
   await page.getByLabel("Posisi").selectOption("bottom-right");

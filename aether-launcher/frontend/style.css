@@ -224,3 +224,112 @@ dialog.game::backdrop { background:#070810ac; }
 .metadata-settings button[type="submit"] { background:var(--accent); color:white }
 .metadata-settings [role="status"] { min-height:3em }
 @media(max-width:900px) { .metadata-settings { grid-template-columns:1fr } }
+
+/* Shared desktop surfaces, controls and artwork framing. */
+:root {
+  --base:#0d1218;
+  --panel:#141c25;
+  --surface:#1b2530;
+  --text:#eef7f4;
+  --muted:#aabbbf;
+  --primary:#a7efd2;
+  --accent:#8ce7ba;
+  --cyan:#95eac4;
+  --border:#34454e;
+  --hover:#263641;
+  --control:42px;
+}
+body { background:radial-gradient(ellipse at 85% 0%,#1b3039 0%,var(--base) 52%) }
+button,select,.search { min-height:var(--control); border:1px solid transparent }
+button:hover,select:hover { background:var(--hover) }
+.sidebar {
+  background:#101820;
+  border-right:1px solid #293842;
+  gap:27px;
+  padding:18px 14px;
+}
+.brand { min-height:50px; padding-inline:10px; font-size:24px; font-weight:770; letter-spacing:-.055em }
+.brand img { display:block; flex:none }
+nav { padding-top:16px; border-top:1px solid #2c3a44 }
+nav button { justify-content:start; padding-inline:13px; border-radius:10px }
+nav [aria-current] { background:#1c3432; color:var(--text); border-color:#35584e }
+nav [aria-current] svg { color:var(--primary) }
+#cloud { border-color:#2f414a; border-radius:12px; background:#18242e }
+header { min-height:76px; border-bottom-color:#2c3944; background:#101820 }
+.search { background:#18232d; border-color:#32434e }
+kbd { background:#25343e; color:#cfdddf }
+#scan { padding:0; width:var(--control); justify-content:center; border-color:#364650 }
+#add,#install,.play,#libraryForm button:last-child,.metadata-settings button[type="submit"] {
+  background:var(--accent); border-color:#9deecb; color:#11271f;
+}
+#add:hover,#install:hover,.play:hover,#libraryForm button:last-child:hover,.metadata-settings button[type="submit"]:hover { background:#b2f4d4 }
+#hero {
+  display:flex; min-height:272px; align-items:end; position:relative;
+  padding:clamp(22px,3vw,42px); isolation:isolate;
+  border:1px solid #536e79; border-radius:18px;
+  background:linear-gradient(90deg,#101820 0%,#101820eb 26%,#10182014 78%),url(summit.svg) 70% 52%/cover;
+}
+#heroArt:not(:empty)::after,.detail-art:not(:empty)::after {
+  background:linear-gradient(90deg,#101820f5,#101820bd 38%,#10182003 85%),linear-gradient(0deg,#101820ba,transparent 70%);
+}
+.hero-content { width:100%; display:grid; justify-items:start }
+#highlight { color:#b1f7d5; font-weight:700; letter-spacing:.1em }
+#featured { font-size:clamp(36px,4.5vw,68px); margin:7px 0 8px }
+#origin { font-size:13px; color:#c4d4d7 }
+#hero .save-row { margin-top:22px }
+#hero .save-row button { min-width:144px; min-height:44px; padding:10px 14px }
+#hero #start { background:#c1f9d9; color:#132b22 }
+#hero #detail { background:#19272de8; border-color:#60737c; color:#f0f8f5 }
+#detail svg { order:1; width:16px }
+#library .bar { padding-bottom:13px; border-bottom:1px solid #2c3944 }
+.bar h2+span { border:1px solid var(--border); border-radius:999px; padding:2px 8px; white-space:nowrap }
+.bar select { min-height:36px; border-color:#394952; border-radius:8px }
+#tiles { grid-template-columns:repeat(auto-fill,minmax(min(100%,168px),1fr)); gap:16px }
+.tile {
+  grid-template-rows:auto 1fr; padding:0; background:var(--panel);
+  border:1px solid #374953; border-radius:13px;
+}
+.tile:hover { background:#202f39; border-color:#83c8ae }
+.tile .art { aspect-ratio:5/6 }
+.tile .art::after { content:""; position:absolute; inset:60% 0 0; background:linear-gradient(transparent,#151e25b0) }
+.tile-arrow {
+  position:absolute; z-index:1; right:9px; top:9px; width:28px; height:28px;
+  display:grid; place-items:center; border-radius:8px; background:#101820e8; border:1px solid #eaf9ff55;
+  color:#e6f6f0; font-size:15px;
+}
+.tile-content { display:grid; align-content:start; grid-template-rows:2.7em auto minmax(1.35em,auto); gap:3px; padding:12px }
+.tile strong,.tile small { margin:0; padding:0 }
+.tile small { font-size:11px }
+.tile small.found { color:var(--primary) }
+.tile .tile-time { color:#aabbbf; font-variant-numeric:tabular-nums }
+.game,.update { border-color:#354650; background:var(--panel) }
+.game-heading {
+  min-height:142px; padding:22px;
+  background:linear-gradient(90deg,#10232bf7,#10232b9e 64%,#10232b30),url(summit.svg) center/cover;
+  border:1px solid #506671;
+}
+.game-heading h2 { font-size:clamp(23px,3vw,38px) }
+.game-heading .play { justify-content:center }
+.stats { gap:12px; margin:12px 0 }
+.stats div { background:#19262f; border-color:#364851; border-radius:10px }
+.stats dd { font-variant-numeric:tabular-nums }
+.game details { border-top-color:#34454e }
+.metadata-settings form { border:1px solid #34454e; border-radius:10px }
+.update select,#later,#checkUpdate,.runtime,.save-body button:not(:first-child),#restoreDialog button[value=no] {
+  background:#22343d; color:var(--primary);
+}
+@media(max-width:740px) {
+  main { padding:0 }
+  .sidebar { padding:10px 14px; gap:6px; border-right:none }
+  .brand { min-height:40px }
+  .brand img { width:36px; height:36px }
+  nav { border:none; padding:0 }
+  nav button { min-height:36px; padding-inline:10px }
+  header { min-height:0 }
+  #hero { min-height:235px }
+  #featured { max-width:100% }
+  #hero .save-row button { min-width:0 }
+  #tiles { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+  .game-heading { padding:16px }
+  .stats div { padding:9px }
+}

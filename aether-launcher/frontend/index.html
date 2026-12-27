@@ -4,12 +4,13 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Aether Launcher</title>
+    <link rel="icon" href="./logo.png" type="image/png">
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./main.js"></script>
   </head>
   <body>
     <aside class="sidebar">
-      <div class="brand"><svg width="32" height="30" viewBox="0 0 32 30" aria-hidden="true"><path fill="#ada5ff" d="M0 28 16 1l16 27H22l-6-10-6 10Z"/></svg>Aether</div>
+      <div class="brand"><img src="./logo.png" width="42" height="42" alt="">Aether</div>
       <nav aria-label="Navigasi utama">
         <button data-page="library" data-icon="grid" aria-current="page">Pustaka</button>
         <button data-page="achievements" data-icon="cup">Achievement</button>
@@ -28,8 +29,16 @@
       </header>
       <section id="library" class="view">
         <div id="hero" hidden>
-          <div id="heroArt" aria-hidden="true"></div><strong id="highlight"></strong><h1 id="featured"></h1><p id="origin"></p>
-          <div class="save-row"><button id="start" data-icon="play">Mainkan</button><button id="detail">Detail game</button></div>
+          <div id="heroArt" aria-hidden="true"></div>
+          <div class="hero-content">
+            <strong id="highlight"></strong>
+            <h1 id="featured"></h1>
+            <p id="origin"></p>
+            <div class="save-row">
+              <button id="start" data-icon="play">Mainkan</button>
+              <button id="detail" data-icon="arrow">Detail game</button>
+            </div>
+          </div>
         </div>
         <div class="bar"><h2>Koleksi saya</h2><span id="count"></span>
           <select id="filter" aria-label="Filter koleksi"><option value="all">Semua game</option><option value="ready">Lokasi ditemukan</option><option value="missing">Belum ditemukan</option></select>
