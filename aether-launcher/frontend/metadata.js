@@ -32,12 +32,16 @@ export function onPlaytime(update) {
   listeners.add(update);
 }
 
+function installedSteamApp(game) {
+  // A standalone install can declare an ID unrelated to its store listing.
+  return game.installation ? null : game.steam_app_id ?? null;
+}
+
 function key(game) {
-  return JSON.stringify([game.steam_app_id ?? null, game.title.trim().toLowerCase()]);
+  return JSON.stringify([installedSteamApp(game), game.title.trim().toLowerCase()]);
 }
 
 const requests = new Map();
-const catalog = new Map();
 const queue = [];
 let running = 0;
 
@@ -57,7 +61,7 @@ function lookup(game) {
   const pending = new Promise(resolve => {
     queue.push(async () => {
       try {
-        const data = await linux.invoke("game_metadata", {title:game.title, app:game.steam_app_id ?? null});
+        const data = await linux.invoke("game_metadata", {title:game.title, app:installedSteamApp(game)});
         if (requested === revision) {
           if (metadata.size >= 256) metadata.delete(metadata.keys().next().value);
           metadata.set(id, {...data, at:Date.now()});
@@ -97,7 +101,7 @@ export function artwork(game, host, kind, lazy = false) {
     let fetched = false;
     let data = metadata.get(key(game));
     async function next() {
-      const app = game.steam_app_id || data?.steam_app_id;
+      const app = data?.steam_app_id ?? installedSteamApp(game);
       const sources = [data?.[kind], app && `${steam}/${app}/${primary}`,
         app && `${steam}/${app}/${fallback}`];
       const url = sources.find(source => source && !tried.has(source));
@@ -129,30 +133,6 @@ const milestones = [
   ["Bermain 10 jam", 36000],
 ];
 
-function progressKey(game) {
-  return "aether-achievements:" + (game.launch?.id ?? key(game));
-}
-
-function savedAchievements(game) {
-  try {
-    const items = JSON.parse(localStorage.getItem(progressKey(game)) ?? "[]");
-    return new Set(Array.isArray(items) ? items.filter(item => typeof item === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-async function achievementCatalog(app) {
-  if (!catalog.has(app)) {
-    if (catalog.size >= 128) catalog.delete(catalog.keys().next().value);
-    catalog.set(app, linux.invoke("achievement_catalog", {app}).catch(() => {
-      catalog.delete(app);
-      return [];
-    }));
-  }
-  return catalog.get(app);
-}
-
 export function gameStats(game, card) {
   const stats = document.createElement("dl");
   stats.className = "stats";
@@ -172,7 +152,7 @@ export function gameStats(game, card) {
   const box = document.createElement("details");
   box.className = "achievement-list";
   const summary = document.createElement("summary");
-  summary.textContent = "Achievement lokal";
+  summary.textContent = "Achievement game";
   const content = document.createElement("div");
   content.className = "save-body";
   const status = document.createElement("p");
@@ -186,20 +166,67 @@ export function gameStats(game, card) {
   const note = document.createElement("p");
   note.textContent = "Memuat estimasi IGDB…";
   note.hidden = !linux;
-  const done = savedAchievements(game);
-  let items = [];
+  let app;
+  let pending = false;
+  let requestedPlaytime;
+  async function loadAchievements() {
+    if (!box.open || !app || pending) return;
+    pending = true;
+    requestedPlaytime = timeFor(game);
+    status.textContent = "Memuat achievement…";
+    try {
+      const {items, progress_available: available} = await linux.invoke("game_achievements", {
+        app, id: game.launch?.id ?? "",
+      });
+      if (!card.isConnected) return;
+      status.textContent = !items.length ? "Game ini belum memiliki daftar achievement di Steam."
+        : available ? "Progres dari perangkat ini." : "Progres lokal belum tersedia.";
+      achievement.textContent = available && items.length
+        ? `${items.filter(item => item.unlocked).length} / ${items.length}` : "—";
+      list.replaceChildren(...items.map(item => {
+        const row = document.createElement("li");
+        row.className = "achievement-row";
+        const hidden = item.hidden && !item.unlocked;
+        const source = item.unlocked ? item.icon : item.locked_icon;
+        if (source) {
+          const image = document.createElement("img");
+          image.src = source;
+          image.alt = "";
+          image.loading = "lazy";
+          row.append(image);
+        }
+        const details = document.createElement("div");
+        const title = document.createElement("strong");
+        const description = document.createElement("span");
+        const state = document.createElement("small");
+        title.textContent = hidden ? "Achievement tersembunyi" : item.name;
+        description.textContent = hidden ? "" : item.description;
+        state.textContent = item.unlocked === null ? "Progres belum diketahui"
+          : item.unlocked ? "Terbuka" : "Terkunci";
+        details.append(title, description, state);
+        row.append(details);
+        return row;
+      }));
+    } catch {
+      if (card.isConnected) status.textContent = "Katalog achievement Steam belum tersedia.";
+    } finally {
+      pending = false;
+      if (card.isConnected && requestedPlaytime !== timeFor(game)) void loadAchievements();
+    }
+  }
   function update() {
     const seconds = timeFor(game);
     played.textContent = seconds === null ? "—" : duration(seconds);
-    const achieved = milestones.map(([name, threshold], i) => {
-      const complete = seconds >= threshold;
-      labels[i].textContent = name + (complete ? " · Terbuka" : " · Terkunci");
-      return Number(complete);
-    }).reduce((sum, item) => sum + item, 0);
-    const checked = items.filter(item => done.has(item)).length;
-    achievement.textContent = `${achieved + checked} / ${milestones.length + items.length}`;
+    milestones.forEach(([name, threshold], i) => {
+      labels[i].textContent = name + (seconds >= threshold ? " · Terbuka" : " · Terkunci");
+    });
+    if (seconds !== requestedPlaytime) void loadAchievements();
   }
-  content.append(automatic, status, list);
+  const activity = document.createElement("details");
+  const activityTitle = document.createElement("summary");
+  activityTitle.textContent = "Milestone Aether";
+  activity.append(activityTitle, automatic);
+  content.append(status, list, activity);
   box.append(summary, content);
   card.querySelector(".game-heading").after(stats, note);
   card.append(box);
@@ -215,40 +242,13 @@ export function gameStats(game, card) {
         ? "Cerita utama · IGDB" + (data.completion_seconds ? " · 100% sekitar " + duration(data.completion_seconds) : "")
         : data.completion_seconds ? "100% sekitar " + duration(data.completion_seconds) + " · IGDB"
         : data.igdb_configured ? "Estimasi IGDB belum tersedia untuk judul ini." : "Layanan estimasi IGDB belum terhubung.";
-      const app = game.steam_app_id || data.steam_app_id;
-      if (!app) return;
-      async function loadCatalog() {
-        if (items.length || !box.open) return;
-        items = [...new Set(await achievementCatalog(app))];
-        if (!card.isConnected || requested !== revision || !items.length) return;
-        status.textContent = "Centang achievement game yang sudah Anda raih. Progres tersimpan di perangkat ini.";
-        list.replaceChildren(...items.map(name => {
-          const row = document.createElement("li");
-          const label = document.createElement("label");
-          const check = document.createElement("input");
-          check.type = "checkbox";
-          check.checked = done.has(name);
-          check.onchange = () => {
-            if (check.checked) done.add(name);
-            else done.delete(name);
-            try {
-              localStorage.setItem(progressKey(game), JSON.stringify([...done]));
-            } catch {
-              if (check.checked) done.delete(name);
-              else done.add(name);
-              check.checked = !check.checked;
-              status.textContent = "Progres gagal disimpan di perangkat ini.";
-            }
-            update();
-          };
-          label.append(check, document.createTextNode(" " + name));
-          row.append(label);
-          return row;
-        }));
-        update();
+      app = data.steam_app_id ?? installedSteamApp(game);
+      if (!app) {
+        status.textContent = "Judul ini belum cocok dengan katalog Steam.";
+        return;
       }
-      box.ontoggle = () => void loadCatalog();
-      void loadCatalog();
+      box.ontoggle = () => void loadAchievements();
+      void loadAchievements();
     });
   }
   return update;

@@ -111,6 +111,12 @@ fn unique_match<T: Eq>(
 }
 
 fn steam_app(client: &Client, title: &str) -> Option<u32> {
+    if matches!(
+        normalized(title).as_str(),
+        "thewitcher3remastered" | "thewitcher3wildhunt" | "thewitcher3wildhuntremastered"
+    ) {
+        return Some(292030);
+    }
     let response = json(
         client
             .get("https://store.steampowered.com/api/storesearch/")
@@ -242,25 +248,6 @@ fn igdb(
 }
 
 #[tauri::command]
-pub async fn achievement_catalog(app: u32) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let value = client()?
-            .get("https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/")
-            .query(&[("gameid", app)])
-            .send().ok().and_then(json);
-        let Some(value) = value else { return Ok(Vec::new()); };
-        let Some(items) = value["achievementpercentages"]["achievements"].as_array() else {
-            return Ok(Vec::new());
-        };
-        Ok(items.iter().filter_map(|item| item["name"].as_str())
-            .filter(|name| !name.is_empty() && name.len() <= 256)
-            .map(str::to_owned).collect())
-    })
-    .await
-    .map_err(|_| "Daftar achievement gagal dimuat.")?
-}
-
-#[tauri::command]
 pub async fn game_metadata(title: String, app: Option<u32>) -> Result<Metadata, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (key, igdb_credentials) = {
@@ -380,7 +367,7 @@ impl Sources {
     }
 }
 
-fn client() -> Result<Client, String> {
+pub(crate) fn client() -> Result<Client, String> {
     Client::builder()
         .https_only(true)
         .timeout(Duration::from_secs(7))

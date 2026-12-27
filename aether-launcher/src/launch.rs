@@ -137,6 +137,17 @@ struct Target {
 
 type Targets = BTreeMap<String, Target>;
 static TARGETS: Mutex<Targets> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn achievement_prefixes(id: &str) -> BTreeSet<PathBuf> {
+    TARGETS
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|target| target.id == id)
+        .filter_map(|target| target.runner.prefix(&target.data.join("prefixes").join(id)))
+        .collect()
+}
+
 #[derive(Clone, Serialize)]
 pub struct Session {
     running: bool,

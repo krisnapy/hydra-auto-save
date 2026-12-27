@@ -12,6 +12,8 @@ mod stores;
 mod windows_folders;
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
+mod achievements;
+#[cfg(any(target_os = "linux", all(test, unix)))]
 mod archive;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod backups;
@@ -86,7 +88,7 @@ fn main() {
         launch::install_vcredist,
         launch::sessions,
         metadata::game_metadata,
-        metadata::achievement_catalog,
+        achievements::game_achievements,
         metadata::metadata_setup,
         playtime::playtimes
     ]);

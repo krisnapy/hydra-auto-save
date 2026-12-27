@@ -12,8 +12,11 @@ try {
   page.setDefaultTimeout(4000);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
-  await page.route("https://shared.cloudflare.steamstatic.com/**", route =>
-    route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'}));
+  const artworkRequests = [];
+  await page.route("https://shared.cloudflare.steamstatic.com/**", route => {
+    artworkRequests.push(new URL(route.request().url()).pathname);
+    return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'});
+  });
 
   await page.addInitScript(()=>{
     const calls=window.calls=[];
@@ -43,12 +46,19 @@ try {
           banner:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_hero.jpg"
         } : {})
       };
-      if(action==="achievement_catalog")return args.app===4115450?["First victory"]:[];
+      if(action==="game_achievements"){
+        if(args.app !== 4115450 || args.id !== "pbz") throw new Error("Wrong game");
+        return {progress_available:true,items:[{
+          id:"WIN",name:"First victory",description:"Win the first duel.",
+          icon:"https://shared.steamstatic.com/community_assets/images/apps/4115450/first.jpg",
+          unlocked:true,
+        }]};
+      }
       if(action==="sessions")return {};
       if(action==="runtime_hint")return true;
       if(action==="play")return {running:true,message:"Playing"};
       if(action==="scan_save_locations")return {supported:true,games:[{
-        title:"Phantom Blade Zero",store:"Lokal",installation:"/mnt/DATA/Phantom Blade Zero",
+        title:"Phantom Blade Zero",store:"Lokal",installation:"/mnt/DATA/Phantom Blade Zero",steam_app_id:48000,
         launch:{id:"pbz",mangohud:true,hud_modes:["fps","fps,ram"],save_checks:["/PBZ/ProjectPBZ/Saved/SaveGames/Steam"],choices:[{executable:"PBZ.exe",runner:"UMU",key:"play",path:"/mnt/DATA/Phantom Blade Zero/PBZ.exe",prefix:"/prefix",runtime:true}]},
         result:{state:"ready",locations:[{source:"candidate",directory:"/prefix/ProjectPBZ/SaveGames"}]}
       },...["The Witcher 3: Wild Hunt","Elden Ring","Hades II"].map(title=>({title,store:"Steam",result:{state:"unknown"}}))]};
@@ -104,10 +114,15 @@ try {
   await click("Detail game");
   await page.getByText("1 jam 2 mnt",{exact:true}).waitFor();
   await page.getByText("20 jam",{exact:true}).waitFor();
-  await page.locator(".achievement-list summary").click();
+  await page.locator(".achievement-list > summary").click();
+  const unlocked = page.locator(".achievement-row").filter({hasText:"First victory"});
+  await unlocked.getByText("Win the first duel.", {exact:true}).waitFor();
+  await unlocked.getByText("Terbuka", {exact:true}).waitFor();
+  assert.equal(await unlocked.locator("img").count(),1);
+  assert.equal(await page.locator(".achievement-list input").count(),0);
+  await page.getByText("1 / 1",{exact:true}).waitFor();
+  await page.getByText("Milestone Aether",{exact:true}).click();
   await page.getByText("Bermain 1 jam · Terbuka",{exact:true}).waitFor();
-  await page.getByRole("checkbox",{name:"First victory"}).check();
-  await page.getByText("3 / 4",{exact:true}).waitFor();
   if (process.env.PREVIEW) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({path:"/private/tmp/aether-detail.png"});
@@ -158,14 +173,17 @@ try {
   await click("Detail game");
   await page.getByText("20 jam",{exact:true}).waitFor();
   const calls=await page.evaluate(()=>window.calls);
+  const pbzMetadata = calls.filter(([action, args]) => action === "game_metadata" && args.title === "Phantom Blade Zero");
+  assert(pbzMetadata.length > 0 && pbzMetadata.every(([, args]) => args.app === null));
+  assert(!artworkRequests.some(path => path.includes("/steam/apps/48000/")));
   assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));
   assert(calls.some(([,v])=>v.action==="restore"&&v.path==="/prefix/ProjectPBZ/SaveGames"));
   for(const op of ["add","hide","show"])assert(calls.some(([k,v])=>k==="library"&&v.action===op));
   await page.reload();
   await click("Detail game");
-  await page.locator(".achievement-list summary").click();
-  assert.equal(await page.getByRole("checkbox",{name:"First victory"}).isChecked(),true);
+  await page.locator(".achievement-list > summary").click();
+  await unlocked.getByText("Terbuka", {exact:true}).waitFor();
   assert.deepEqual(errors,[]);
   console.log("Desktop smoke passed");
 }finally{await browser.close();server.stop();}

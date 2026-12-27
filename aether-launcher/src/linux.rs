@@ -148,8 +148,8 @@ fn mounted_libraries(mounts: &str, home: &Path) -> BTreeSet<PathBuf> {
     result
 }
 
-fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Vec<GameScan> {
-    let roots: BTreeSet<_> = [
+pub fn steam_roots(home: &Path, data: &Path) -> BTreeSet<PathBuf> {
+    [
         data.join("Steam"),
         home.join(".local/share/Steam"),
         home.join(".steam/steam"),
@@ -159,7 +159,11 @@ fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Ve
     ]
     .into_iter()
     .filter_map(|root| root.canonicalize().ok())
-    .collect();
+    .collect()
+}
+
+fn scan_with_mounts(home: &Path, data: &Path, config: &Path, mounts: &str) -> Vec<GameScan> {
+    let roots = steam_roots(home, data);
     let paths = mounts
         .lines()
         .filter_map(local_mount)

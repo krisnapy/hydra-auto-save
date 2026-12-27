@@ -333,3 +333,8 @@ kbd { background:#25343e; color:#cfdddf }
   .game-heading { padding:16px }
   .stats div { padding:9px }
 }
+
+.achievement-row { display:grid; grid-template-columns:44px minmax(0, 1fr); gap:12px; align-items:center }
+.achievement-row div { grid-column:2; display:grid; gap:3px }
+.achievement-row img { width:44px; height:44px; object-fit:cover; border-radius:8px }
+.achievement-row span:empty { display:none }
