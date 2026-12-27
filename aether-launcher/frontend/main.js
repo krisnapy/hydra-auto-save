@@ -98,19 +98,19 @@ function overlayPanel(id, installed, modes) {
   return {box, args: () => ({overlay: installed && !steam ? Number(mode.value) : 0, position:position.value})};
 }
 
-function launchControls(card, heading, { id, choices, needs_runner, unavailable = [], mangohud, hud_modes }, installation) {
+function launchControls(card, actions, settings, { id, choices, needs_runner, unavailable = [], mangohud, hud_modes }, installation) {
   const status = element("p", "", "play-state");
   status.setAttribute("role", "status");
   if (!choices.length) {
     status.textContent = needs_runner
       ? "Pasang umu-launcher atau Wine, lalu periksa ulang. UMU dapat mengunduh Proton saat pertama digunakan."
       : "File game belum ditemukan. Periksa isi folder dan akses partisi.";
-    for (const file of unavailable) card.append(element("code", file, "play-path"));
-    card.append(status);
+    for (const file of unavailable) settings.append(element("code", file, "play-path"));
+    card.querySelector(".game-heading").after(status);
     return;
   }
   const play = element("button", "▶  Mainkan", "play");
-  heading.append(play);
+  actions.prepend(play);
   const pref = "launch:" + id;
   const saved = localStorage.getItem(pref);
   const previous = choices.find(c => c.key === saved) ?? choices[0];
@@ -206,11 +206,13 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   select.onchange = remember;
   showRunners(previous);
   const hud = overlayPanel(id, mangohud, hud_modes);
-  card.append(options, manual, path, note, support, hud.box, status);
+  settings.append(options, manual, path, note, support, hud.box);
+  card.querySelector(".game-heading").after(status);
   function busy(running) {
     play.disabled = manual.disabled = files.disabled = select.disabled = auto.disabled = install.disabled = running;
   }
   install.onclick = async () => {
+    settings.close();
     busy(true);
     status.textContent = "Menyiapkan Winetricks…";
     try {
@@ -230,6 +232,7 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
   });
   play.onclick = async () => {
     if (isManual() && !manual.value.trim()) {
+      if (!settings.open) settings.showModal();
       manual.focus();
       return;
     }
@@ -330,33 +333,52 @@ if(linux){
 function gameCard({ launch, title, steam_app_id, store, installation, result }) {
   const card = element("article", "", "game");
   const heading = element("div", "", "game-heading");
-  const identity = document.createElement("div");
-  identity.append(element("h2", title), element("p", steam_app_id ? `${store} · App ID ${steam_app_id}` : store));
-  heading.append(identity);
+  const identity = element("div", "", "game-identity");
+  identity.append(element("p", store), element("h1", title));
+  const actions = element("div", "", "game-actions");
+  heading.append(identity, actions);
   card.append(heading);
-  if (installation) {
-    const path = element("p", "Folder game · ", "detail");
-    path.append(element("code", installation));
-    card.append(path);
-  }
 
-  if (launch) launchControls(card, heading, launch, installation);
+  const settings = element("dialog", "", "game game-settings");
+  const settingsTitle = element("h2", "Pengaturan game");
+  settingsTitle.id = "game-settings-title";
+  settings.setAttribute("aria-labelledby", settingsTitle.id);
+  const close = element("button", "Tutup");
+  close.onclick = () => settings.close();
+  const settingsHeading = element("div", "", "game-settings-heading");
+  settingsHeading.append(settingsTitle, close);
+  settings.append(settingsHeading, element("p", title));
+  const configure = element("button", "Pengaturan game", "game-configure");
+  configure.setAttribute("aria-haspopup", "dialog");
+  configure.onclick = () => settings.showModal();
+  actions.append(configure);
+  card.append(settings);
+
+  if (installation || steam_app_id) {
+    const path = element("p", installation ? "Folder game" : "Steam App ID", "detail");
+    path.append(element("code", installation || steam_app_id, "play-path"));
+    settings.append(path);
+  }
+  if (launch) launchControls(card, actions, settings, launch, installation);
   if (launch && linux) {
-    const remove=element("button","Hapus dari pustaka");
-    remove.onclick=()=>{
-      const dialog=byId("removeDialog");
-      byId("removeTitle").textContent="Hapus "+title+" dari pustaka?";
-      dialog.returnValue="";
-      dialog.onclose=()=>{if(dialog.returnValue==="yes")void changeLibrary("hide",launch.id,title);};
+    const remove = element("button", "Hapus dari pustaka", "remove-game");
+    remove.onclick = () => {
+      settings.close();
+      const dialog = byId("removeDialog");
+      byId("removeTitle").textContent = "Hapus " + title + " dari pustaka?";
+      dialog.returnValue = "";
+      dialog.onclose = () => {
+        if (dialog.returnValue === "yes") void changeLibrary("hide", launch.id, title);
+        else if (settings.isConnected) settings.showModal();
+      };
       dialog.showModal();
     };
-    remove.className = "remove-game";
-    card.append(remove);
+    settings.append(remove);
   }
   const details = document.createElement("details");
   const summary = element("summary", "");
   details.append(summary);
-  card.append(details);
+  settings.append(details);
   if (launch) {
     savePanel(card, launch.id, result.locations || []);
     const checked = [...new Set([...(launch.save_checks || []), ...launch.choices.filter(c => c.prefix).map(c => c.prefix + "/drive_c/users")])];
@@ -375,7 +397,7 @@ function gameCard({ launch, title, steam_app_id, store, installation, result }) 
       retry.onclick = async () => {
         retry.disabled = true;
         await scan();
-        document.getElementById(card.id)?.scrollIntoView({block:"nearest"});
+        document.getElementById(card.id)?.querySelector(".game-configure")?.click();
       };
       details.append(retry);
     }
@@ -503,6 +525,7 @@ async function setupUpdates() {
     status.textContent = "Update ditunda. Pilih Cek update untuk melanjutkan.";
   };
   install.onclick = async () => {
+    settings.close();
     busy(true);
     status.textContent = "Memverifikasi dan memasang update…";
     try {

@@ -88,6 +88,8 @@ fn main() {
         launch::install_vcredist,
         launch::sessions,
         metadata::game_metadata,
+        metadata::game_completion,
+        metadata::open_completion,
         achievements::game_achievements,
         metadata::metadata_setup,
         playtime::playtimes

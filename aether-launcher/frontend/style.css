@@ -338,3 +338,49 @@ kbd { background:#25343e; color:#cfdddf }
 .achievement-row div { grid-column:2; display:grid; gap:3px }
 .achievement-row img { width:44px; height:44px; object-fit:cover; border-radius:8px }
 .achievement-row span:empty { display:none }
+
+.game-heading {
+  min-height: clamp(205px, 29vw, 315px);
+  align-items: end;
+  border-radius: 14px;
+}
+.game-heading h1 {
+  margin: 5px 0 0;
+  font-size: clamp(26px, 4vw, 48px);
+  line-height: 1.08;
+}
+.game-heading .game-identity p { color: var(--primary); }
+.game-actions, .completion-heading, .game-settings-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.game-actions { flex-wrap: wrap; }
+.game-configure { background: #17242df2; border-color: #637a85; color: var(--text); }
+#results .stats { margin: 16px 0; }
+#results .stats dt, .completion-times dt { color: var(--muted); font-size: 13px; }
+#results .stats dd { font-size: clamp(16px, 2.3vw, 25px); }
+.game-overview, .completion-panel {
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+.game-overview h2, .completion-panel h2 { font-size: 19px; margin: 0; }
+.game-overview p { max-width: 74ch; margin: 9px 0 0; line-height: 1.65; }
+.completion-heading { flex-wrap: wrap; }
+.completion-times { display: flex; flex-wrap: wrap; gap: 14px 32px; margin: 12px 0; }
+.completion-times dd { margin: 4px 0 0; font-size: 18px; color: var(--text); }
+#results .achievement-list > summary { color: var(--text); font-size: 19px; font-weight: 650; }
+.achievement-list .locations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.achievement-list .achievement-row { grid-template-columns: 44px minmax(0, 1fr); }
+.achievement-list .achievement-row:not(:has(img)) div { grid-column: 1 / -1; }
+.game-settings { width: min(580px, calc(100vw - 36px)); max-height: 86vh; }
+.game-settings h2 { margin: 0; }
+.game-settings .remove-game { margin-top: 16px; }
+@media(max-width:740px) {
+  .game-heading { align-content: end; }
+  .game-actions { justify-content: start; }
+  #results .stats { gap: 7px; }
+  #results .stats dt { font-size: 11px; }
+  .achievement-list .locations { grid-template-columns: 1fr; }
+}

@@ -119,3 +119,7 @@ Nama, deskripsi, dan ikon achievement berasal dari katalog publik Steam. Aether 
 Untuk mengaktifkan estimasi bagi semua pengguna, isi variabel repository GitHub Actions `AETHER_IGDB_PROXY_URL` dengan URL dasar HTTPS proxy IGDB yang melayani `POST /v4/games` dan `POST /v4/game_time_to_beats`. Simpan kredensial Twitch hanya di proxy. Build berikutnya akan menghubungi proxy untuk estimasi cerita utama dan 100% tanpa setup di launcher. Pengguna build tanpa proxy masih bisa memakai kredensial IGDB pribadi dari pengaturan dan keyring Secret Service (`libsecret`).
 
 Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats) dan [IGDB API](https://api-docs.igdb.com/).
+
+### Estimasi HowLongToBeat
+
+Detail game menyediakan tombol **Buka HowLongToBeat**. Untuk menampilkan angka langsung di Aether, setel GitHub Actions variable `AETHER_HLTB_PROXY_URL` ke endpoint HTTPS Aether yang memiliki akses ke data HowLongToBeat. Launcher mengirim parameter GET `title` dan `steam_app_id` saat detail dibuka. Endpoint mengembalikan objek JSON dengan `id` numerik HowLongToBeat, `name` yang cocok dengan judul, serta `main_seconds`, `extras_seconds`, dan `completion_seconds` untuk estimasi yang tersedia. Durasi dinyatakan dalam detik. Jika tidak ada kecocokan, kembalikan `null` atau HTTP 404. Saat angka HowLongToBeat belum tersedia, Aether tetap menampilkan estimasi IGDB jika sudah dikonfigurasi.

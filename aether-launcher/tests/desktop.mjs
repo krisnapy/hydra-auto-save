@@ -42,10 +42,15 @@ try {
         story_seconds:72000, completion_seconds:108000, igdb_configured:true,
         ...(args.title === "Phantom Blade Zero" ? {
           steam_app_id:4115450,
+          description:"A martial arts action RPG.",
           cover:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_capsule.jpg",
           banner:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_hero.jpg"
         } : {})
       };
+      if(action==="game_completion")return args.app === 4115450 ? {
+        id:1234,main_seconds:64800,extras_seconds:90000,completion_seconds:122400
+      } : null;
+      if(action==="open_completion")return;
       if(action==="game_achievements"){
         if(args.app !== 4115450 || args.id !== "pbz") throw new Error("Wrong game");
         return {progress_available:true,items:[{
@@ -116,8 +121,18 @@ try {
   await click("Pustaka");
   await click("Detail game");
   await page.getByText("1 jam 2 mnt",{exact:true}).waitFor();
-  await page.getByText("20 jam",{exact:true}).waitFor();
-  await page.locator(".achievement-list > summary").click();
+  await page.locator(".stats").getByText("18 jam",{exact:true}).waitFor();
+
+  await page.getByText("A martial arts action RPG.").waitFor();
+  await page.getByText("Sumber HowLongToBeat").waitFor();
+  await page.getByText("25 jam",{exact:true}).waitFor();
+  await click("Buka HowLongToBeat");
+  const settings = page.getByRole("dialog",{name:"Pengaturan game"});
+  assert.equal(await settings.isVisible(),false);
+  assert.equal(await page.getByLabel("Runner",{exact:true}).isVisible(),false);
+  await page.setViewportSize({width:420,height:520});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=420));
+  await page.setViewportSize({width:1080,height:740});
   const unlocked = page.locator(".achievement-row").filter({hasText:"First victory"});
   await unlocked.getByText("Win the first duel.", {exact:true}).waitFor();
   await unlocked.getByText("Terbuka", {exact:true}).waitFor();
@@ -137,11 +152,16 @@ try {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({path:"/private/tmp/aether-detail.png"});
   }
+  await click("Pengaturan game");
+  await settings.getByLabel("Runner",{exact:true}).waitFor();
   await page.locator(".overlay-panel summary").click();
   await page.getByLabel("Overlay saat bermain").selectOption("2");
   await page.getByLabel("Posisi").selectOption("bottom-right");
+  await page.keyboard.press("Escape");
   await page.locator("#scan").click();
+  await click("Pengaturan game");
   await page.locator(".overlay-panel summary").filter({hasText:"Lengkap"}).waitFor();
+  await settings.getByRole("button",{name:"Tutup",exact:true}).click();
   await click("Kembali");
   await page.locator("#start").click();
   await click("Pasang dan mainkan");
@@ -171,7 +191,8 @@ try {
   await page.locator("#gameFile").fill("/mnt/game.exe");
   await click("Tambahkan");
   await page.locator(".tile").first().click();
-  await page.locator("#results").getByText("Hapus dari pustaka").click();
+  await click("Pengaturan game");
+  await settings.getByText("Hapus dari pustaka").click();
   await page.locator("#removeDialog button[value=yes]").click();
   await click("Kelola pustaka");
   await click("Tampilkan kembali");
@@ -181,18 +202,23 @@ try {
   await igdbForm.getByText("Belum dikonfigurasi.").waitFor();
   await click("Pustaka");
   await click("Detail game");
-  await page.getByText("20 jam",{exact:true}).waitFor();
+  await page.locator(".stats").getByText("18 jam",{exact:true}).waitFor();
   const calls=await page.evaluate(()=>window.calls);
   const pbzMetadata = calls.filter(([action, args]) => action === "game_metadata" && args.title === "Phantom Blade Zero");
   assert(pbzMetadata.length > 0 && pbzMetadata.every(([, args]) => args.app === null));
   assert(!artworkRequests.some(path => path.includes("/steam/apps/48000/")));
   assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
+  assert(calls.some(([k,v])=>k==="open_completion" && v.title==="Phantom Blade Zero" && v.id===1234));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));
   assert(calls.some(([,v])=>v.action==="restore"&&v.path==="/prefix/ProjectPBZ/SaveGames"));
   for(const op of ["add","hide","show"])assert(calls.some(([k,v])=>k==="library"&&v.action===op));
+  await click("Kembali");
+  await page.getByRole("button",{name:/Elden Ring/}).click();
+  await page.getByText("Sumber IGDB").waitFor();
+  await page.locator(".stats").getByText("20 jam",{exact:true}).waitFor();
   await page.reload();
   await click("Detail game");
-  await page.locator(".achievement-list > summary").click();
+
   await unlocked.getByText("Terbuka", {exact:true}).waitFor();
   assert.deepEqual(errors,[]);
   console.log("Desktop smoke passed");

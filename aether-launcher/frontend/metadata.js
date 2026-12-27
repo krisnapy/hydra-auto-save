@@ -149,8 +149,42 @@ export function gameStats(game, card) {
   const played = metric("Waktu di Aether", "—");
   const achievement = metric("Achievement", "—");
   const story = metric("Estimasi tamat", "—");
+  const overview = document.createElement("section");
+  overview.className = "game-overview";
+  const about = document.createElement("h2");
+  about.textContent = "Tentang game";
+  const description = document.createElement("p");
+  description.textContent = linux ? "Memuat deskripsi…" : "Deskripsi belum tersedia.";
+  overview.append(about, description);
+  const estimate = document.createElement("section");
+  estimate.className = "completion-panel";
+  const estimateTitle = document.createElement("h2");
+  estimateTitle.textContent = "Estimasi waktu tamat";
+  const estimateHeading = document.createElement("div");
+  estimateHeading.className = "completion-heading";
+  const external = document.createElement("button");
+  external.type = "button";
+  external.textContent = "Buka HowLongToBeat";
+  external.hidden = !linux;
+  let completionTitle = game.title;
+  let completionId = null;
+  const externalStatus = document.createElement("p");
+  externalStatus.setAttribute("role", "status");
+  external.onclick = async () => {
+    externalStatus.textContent = "";
+    try {
+      await linux.invoke("open_completion", {title: completionTitle, id: completionId});
+    } catch (error) {
+      externalStatus.textContent = String(error);
+    }
+  };
+  estimateHeading.append(estimateTitle, external);
+  const times = document.createElement("dl");
+  times.className = "completion-times";
+  times.hidden = true;
   const box = document.createElement("details");
   box.className = "achievement-list";
+  box.open = true;
   const summary = document.createElement("summary");
   summary.textContent = "Achievement game";
   const content = document.createElement("div");
@@ -164,8 +198,18 @@ export function gameStats(game, card) {
   const list = document.createElement("ul");
   list.className = "locations";
   const note = document.createElement("p");
-  note.textContent = "Memuat estimasi IGDB…";
-  note.hidden = !linux;
+  note.textContent = linux ? "Memuat estimasi…" : "Estimasi belum tersedia.";
+  estimate.append(estimateHeading, times, note, externalStatus);
+  status.textContent = linux ? "Memuat achievement…" : "Achievement lokal tersedia di Linux.";
+  const showMore = document.createElement("button");
+  showMore.type = "button";
+  showMore.textContent = "Lihat semua achievement";
+  showMore.hidden = true;
+  let expanded = false;
+  showMore.onclick = () => {
+    expanded = !expanded;
+    renderAchievements();
+  };
   const diagnosis = document.createElement("details");
   const diagnosisTitle = document.createElement("summary");
   diagnosisTitle.textContent = "File yang perlu diperiksa";
@@ -189,7 +233,10 @@ export function gameStats(game, card) {
   };
 
   function renderAchievements() {
-    list.replaceChildren(...items.map(item => {
+    showMore.hidden = items.length <= 4;
+    showMore.textContent = expanded ? "Tampilkan lebih sedikit" : `Lihat semua ${items.length} achievement`;
+    const visible = expanded ? items : items.slice(0, 4);
+    list.replaceChildren(...visible.map(item => {
       const row = document.createElement("li");
       row.className = "achievement-row";
       const hidden = item.hidden && !item.unlocked && !showSpoilers;
@@ -257,29 +304,51 @@ export function gameStats(game, card) {
   const activityTitle = document.createElement("summary");
   activityTitle.textContent = "Milestone Aether";
   activity.append(activityTitle, automatic);
-  content.append(status, diagnosis, spoiler, list, activity);
+  content.append(status, diagnosis, spoiler, list, showMore, activity);
   box.append(summary, content);
-  card.querySelector(".game-heading").after(stats, note);
-  card.append(box);
+  const anchor = card.querySelector(".play-state") || card.querySelector(".game-heading");
+  anchor.after(stats, overview, estimate, box);
   update();
 
   if (linux) {
     const details = lookup(game);
     const requested = revision;
-    void details.then(data => {
+    void details.then(async data => {
       if (!card.isConnected || requested !== revision) return;
-      story.textContent = data.story_seconds ? duration(data.story_seconds) : "Belum tersedia";
-      note.textContent = data.story_seconds
-        ? "Cerita utama · IGDB" + (data.completion_seconds ? " · 100% sekitar " + duration(data.completion_seconds) : "")
-        : data.completion_seconds ? "100% sekitar " + duration(data.completion_seconds) + " · IGDB"
-        : data.igdb_configured ? "Estimasi IGDB belum tersedia untuk judul ini." : "Layanan estimasi IGDB belum terhubung.";
+      description.textContent = data.description || "Deskripsi belum tersedia.";
+      completionTitle = data.catalog_title || game.title;
       app = data.steam_app_id ?? installedSteamApp(game);
-      if (!app) {
+      if (app) {
+        box.ontoggle = () => void loadAchievements();
+        void loadAchievements();
+      } else {
         status.textContent = "Judul ini belum cocok dengan katalog Steam.";
-        return;
       }
-      box.ontoggle = () => void loadAchievements();
-      void loadAchievements();
+
+      const hltb = await linux.invoke("game_completion", {
+        title: completionTitle, app: app ?? null,
+      }).catch(() => null);
+      if (!card.isConnected || requested !== revision) return;
+      const main = hltb ? hltb.main_seconds : data.story_seconds;
+      const extras = hltb?.extras_seconds;
+      const full = hltb ? hltb.completion_seconds : data.completion_seconds;
+      if (hltb) completionId = hltb.id;
+      story.textContent = main ? duration(main) : full ? duration(full) : "Belum tersedia";
+      const rows = [];
+      for (const [label, seconds] of [["Cerita utama", main], ["Cerita + sampingan", extras], ["100%", full]]) {
+        if (!seconds) continue;
+        const group = document.createElement("div");
+        const term = document.createElement("dt");
+        term.textContent = label;
+        const value = document.createElement("dd");
+        value.textContent = duration(seconds);
+        group.append(term, value);
+        rows.push(group);
+      }
+      times.replaceChildren(...rows);
+      times.hidden = !rows.length;
+      note.textContent = hltb ? "Sumber HowLongToBeat"
+        : rows.length ? "Sumber IGDB" : "Estimasi belum tersedia di Aether.";
     });
   }
   return update;

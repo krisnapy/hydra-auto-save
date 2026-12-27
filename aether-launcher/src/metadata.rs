@@ -11,6 +11,8 @@ use std::{
 pub struct Metadata {
     cover: Option<String>,
     banner: Option<String>,
+    description: Option<String>,
+    catalog_title: Option<String>,
     story_seconds: Option<u64>,
     completion_seconds: Option<u64>,
     steam_app_id: Option<u32>,
@@ -155,7 +157,7 @@ fn steam_art(client: &Client, app: u32, output: &mut Metadata) -> Option<()> {
     let query = serde_json::json!({
         "ids": [{"appid": app}],
         "context": {"language": "english", "country_code": "US"},
-        "data_request": {"include_assets": true}
+        "data_request": {"include_assets": true, "include_basic_info": true}
     });
     let value = json(
         client
@@ -168,16 +170,25 @@ fn steam_art(client: &Client, app: u32, output: &mut Metadata) -> Option<()> {
         .as_array()?
         .iter()
         .find(|item| item["appid"].as_u64() == Some(u64::from(app)))?;
+    output.catalog_title = bounded_text(&game["name"], 200);
+    output.description = bounded_text(&game["basic_info"]["short_description"], 1000);
     let assets = &game["assets"];
     output.cover = steam_art_url(app, assets, &["library_capsule", "main_capsule"]);
     output.banner = steam_art_url(app, assets, &["library_hero", "hero_capsule", "header"]);
     Some(())
 }
 
+fn bounded_text(value: &Value, limit: usize) -> Option<String> {
+    let text = value.as_str()?.trim();
+    (!text.is_empty()).then(|| text.chars().take(limit).collect())
+}
+
 fn proxy() -> Option<&'static str> {
-    let base = option_env!("AETHER_IGDB_PROXY_URL")?
-        .trim()
-        .trim_end_matches('/');
+    https_endpoint(option_env!("AETHER_IGDB_PROXY_URL"))
+}
+
+fn https_endpoint(config: Option<&str>) -> Option<&str> {
+    let base = config?.trim().trim_end_matches('/');
     let url = reqwest::Url::parse(base).ok()?;
     (url.scheme() == "https"
         && url.host_str().is_some()
@@ -225,12 +236,15 @@ fn igdb(
         )
     };
     let name = serde_json::to_string(title).ok()?;
-    let games = query("games", format!("search {name}; fields name,cover.image_id,artworks.image_id,screenshots.image_id; limit 20;"))?;
+    let games = query("games", format!("search {name}; fields name,summary,cover.image_id,artworks.image_id,screenshots.image_id; limit 20;"))?;
     let game_id = unique_match(&games, title, |g| g["id"].as_u64())?;
     let game = games
         .as_array()?
         .iter()
         .find(|g| g["id"].as_u64() == Some(game_id))?;
+    if output.description.is_none() {
+        output.description = bounded_text(&game["summary"], 1000);
+    }
     if output.cover.is_none() {
         output.cover = image(&game["cover"]["image_id"], "cover_big");
     }
@@ -245,6 +259,84 @@ fn igdb(
     output.story_seconds = times[0]["hastily"].as_u64().filter(|v| *v > 0);
     output.completion_seconds = times[0]["completely"].as_u64().filter(|v| *v > 0);
     Some(())
+}
+
+#[derive(Serialize)]
+pub struct CompletionEstimate {
+    id: u32,
+    main_seconds: Option<u64>,
+    extras_seconds: Option<u64>,
+    completion_seconds: Option<u64>,
+}
+
+fn completion_estimate(value: &Value, title: &str) -> Option<CompletionEstimate> {
+    if normalized(value["name"].as_str()?) != normalized(title) {
+        return None;
+    }
+    let seconds = |field: &str| {
+        value[field]
+            .as_u64()
+            .filter(|v| (1..=36_000_000).contains(v))
+    };
+    let id = u32::try_from(value["id"].as_u64()?)
+        .ok()
+        .filter(|id| *id > 0)?;
+    let estimate = CompletionEstimate {
+        id,
+        main_seconds: seconds("main_seconds"),
+        extras_seconds: seconds("extras_seconds"),
+        completion_seconds: seconds("completion_seconds"),
+    };
+    (estimate.main_seconds.is_some()
+        || estimate.extras_seconds.is_some()
+        || estimate.completion_seconds.is_some())
+    .then_some(estimate)
+}
+
+#[tauri::command]
+pub async fn game_completion(
+    title: String,
+    app: Option<u32>,
+) -> Result<Option<CompletionEstimate>, String> {
+    let Some(endpoint) = https_endpoint(option_env!("AETHER_HLTB_PROXY_URL")) else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let title = title.trim().chars().take(200).collect::<String>();
+        if normalized(&title).is_empty() {
+            return Ok(None);
+        }
+        let app = app.map(|id| id.to_string()).unwrap_or_default();
+        let response = client()?
+            .get(endpoint)
+            .query(&[("title", title.as_str()), ("steam_app_id", app.as_str())])
+            .send()
+            .ok()
+            .and_then(json);
+        Ok(response.and_then(|value| completion_estimate(&value, &title)))
+    })
+    .await
+    .map_err(|_| "Estimasi tamat gagal dimuat.".to_string())?
+}
+
+#[tauri::command]
+pub fn open_completion(title: String, id: Option<u32>) -> Result<(), String> {
+    let mut url = reqwest::Url::parse("https://howlongtobeat.com/").expect("URL HowLongToBeat");
+    if let Some(id) = id.filter(|id| *id > 0) {
+        url.set_path(&format!("/game/{id}"));
+    } else {
+        let title = title.trim().chars().take(200).collect::<String>();
+        url.query_pairs_mut().append_pair("q", &title);
+    }
+    std::process::Command::new("/usr/bin/xdg-open")
+        .arg(url.as_str())
+        .spawn()
+        .map(|mut child| {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
+        .map_err(|_| "Browser tidak dapat dibuka.".into())
 }
 
 #[tauri::command]
@@ -479,6 +571,28 @@ pub async fn metadata_setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_estimate_requires_a_matching_title_and_valid_duration() {
+        let result = serde_json::json!({
+            "name": "The Witcher 3: Wild Hunt",
+            "id": 123,
+            "main_seconds": 180000,
+            "extras_seconds": 0,
+            "completion_seconds": 500000
+        });
+        let match_found = completion_estimate(&result, "The Witcher 3 Wild Hunt").unwrap();
+        assert_eq!(match_found.main_seconds, Some(180000));
+        assert_eq!(match_found.extras_seconds, None);
+        assert_eq!(match_found.completion_seconds, Some(500000));
+        assert!(completion_estimate(&result, "The Witcher 3: Blood and Wine").is_none());
+        assert!(completion_estimate(
+            &serde_json::json!({"name": "Hades II", "id": 456, "main_seconds": 0}),
+            "Hades II"
+        )
+        .is_none());
+    }
+
     use serde_json::json;
 
     #[test]
