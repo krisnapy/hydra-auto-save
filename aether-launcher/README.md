@@ -72,7 +72,7 @@ Pilih versi lokal dan **Pulihkan**. Aether memeriksa checksum, identitas game da
 
 ### OneDrive pribadi
 
-Di CachyOS, pasang `libsecret` dan aktifkan penyedia Secret Service desktop. Pilih **Hubungkan OneDrive**, buka login Microsoft, masukkan kode dan setujui akses folder aplikasi. Pendaftaran aplikasi dan variabel build `HYDRA_ONEDRIVE_CLIENT_ID` mengikuti [konfigurasi sebelumnya](../docs/onedrive.md). Pemelihara perlu menyediakan ID publik ini saat build Linux. Jangan sertakan client secret. Aether tidak memerlukan akun Hydra. Token refresh hanya disimpan dengan secret-tool.
+Di CachyOS, pasang `libsecret` dan aktifkan penyedia Secret Service desktop. Pilih **Hubungkan OneDrive**, buka login Microsoft, masukkan kode dan setujui akses folder aplikasi. Ikuti langkah [pendaftaran aplikasi OneDrive](../docs/onedrive.md). Simpan Application (client) ID untuk Aether v2 di GitHub Actions Secret `AETHER_V2_ONEDRIVE_CLIENT_ID` atau sediakan sebagai variabel environment saat build Linux lokal. Jangan sertakan client secret. Aether tidak memerlukan akun Hydra. Token refresh hanya disimpan dengan secret-tool.
 
 Backup normal baru diunggah otomatis saat terhubung. Unggahan gagal dicoba kembali untuk akun yang sama setelah 10 detik dengan jeda bertahap hingga 5 menit dan saat launcher dibuka lagi. Versi pengaman tetap lokal. Untuk backup yang sudah ada, pilih versi lokal lalu **Unggah**. Pilih **Lihat versi OneDrive** lalu **Unduh ke lokal** sebelum memulihkan. Paket di folder aplikasi bernama `Aether-<game>-<versi>.aev` dan tidak dienkripsi ujung ke ujung. Putuskan koneksi untuk menghapus sesi lokal tanpa menghapus arsip di OneDrive.
 

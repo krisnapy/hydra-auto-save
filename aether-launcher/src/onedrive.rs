@@ -93,7 +93,7 @@ fn request(builder: RequestBuilder) -> Result<Response> {
     Ok(resp)
 }
 fn oauth(endpoint: &str, params: &[(&str, &str)]) -> Result<Value> {
-    let id = option_env!("HYDRA_ONEDRIVE_CLIENT_ID")
+    let id = option_env!("AETHER_V2_ONEDRIVE_CLIENT_ID")
         .filter(|id| id.len() == 36)
         .ok_or("Build ini belum dikonfigurasi untuk OneDrive.")?;
     let mut form = params.to_vec();
