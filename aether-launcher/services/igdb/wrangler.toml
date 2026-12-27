@@ -1,0 +1,15 @@
+name = "aether-igdb"
+main = "worker.mjs"
+compatibility_date = "2026-11-20"
+workers_dev = true
+preview_urls = false
+
+[[ratelimits]]
+name = "CLIENT_RATE"
+namespace_id = "1101"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "UPSTREAM_RATE"
+namespace_id = "1102"
+simple = { limit = 120, period = 60 }

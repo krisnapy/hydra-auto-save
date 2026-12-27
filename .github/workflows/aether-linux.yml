@@ -53,9 +53,21 @@ jobs:
           test -s target/seed.gz
           echo "AETHER_SEED=$PWD/target/seed.gz" >> "$GITHUB_ENV"
 
+      - name: Test IGDB proxy
+        run: node --test services/igdb/worker.test.mjs
+
+      - name: Check managed IGDB estimates
+        env:
+          AETHER_IGDB_PROXY_URL: ${{ vars.AETHER_IGDB_PROXY_URL }}
+        run: |
+          if [[ -n "${AETHER_IGDB_PROXY_URL:-}" ]]; then
+            node services/igdb/check.mjs
+          else
+            echo "::notice::IGDB proxy missing. This build has no managed estimates."
+          fi
+
       - name: Build Linux executable
         env:
-          AETHER_HLTB_PROXY_URL: ${{ vars.AETHER_HLTB_PROXY_URL }}
           AETHER_IGDB_PROXY_URL: ${{ vars.AETHER_IGDB_PROXY_URL }}
           AETHER_V2_ONEDRIVE_CLIENT_ID: ${{ secrets.AETHER_V2_ONEDRIVE_CLIENT_ID }}
         run: |
@@ -63,11 +75,6 @@ jobs:
             echo "OneDrive app registration: configured"
           else
             echo "::warning::OneDrive app registration missing or invalid"
-          fi
-          if [[ -n "${AETHER_HLTB_PROXY_URL:-}" ]]; then
-            echo "HowLongToBeat endpoint: provided"
-          else
-            echo "HowLongToBeat endpoint: unset"
           fi
           npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build --no-bundle -- --locked
       - name: Build and install pacman package on Arch Linux

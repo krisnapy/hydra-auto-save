@@ -162,23 +162,7 @@ export function gameStats(game, card) {
   estimateTitle.textContent = "Estimasi waktu tamat";
   const estimateHeading = document.createElement("div");
   estimateHeading.className = "completion-heading";
-  const external = document.createElement("button");
-  external.type = "button";
-  external.textContent = "Buka HowLongToBeat";
-  external.hidden = !linux;
-  let completionTitle = game.title;
-  let completionId = null;
-  const externalStatus = document.createElement("p");
-  externalStatus.setAttribute("role", "status");
-  external.onclick = async () => {
-    externalStatus.textContent = "";
-    try {
-      await linux.invoke("open_completion", {title: completionTitle, id: completionId});
-    } catch (error) {
-      externalStatus.textContent = String(error);
-    }
-  };
-  estimateHeading.append(estimateTitle, external);
+  estimateHeading.append(estimateTitle);
   const times = document.createElement("dl");
   times.className = "completion-times";
   times.hidden = true;
@@ -199,7 +183,7 @@ export function gameStats(game, card) {
   list.className = "locations";
   const note = document.createElement("p");
   note.textContent = linux ? "Memuat estimasi…" : "Estimasi belum tersedia.";
-  estimate.append(estimateHeading, times, note, externalStatus);
+  estimate.append(estimateHeading, times, note);
   status.textContent = linux ? "Memuat achievement…" : "Achievement lokal tersedia di Linux.";
   const showMore = document.createElement("button");
   showMore.type = "button";
@@ -313,10 +297,9 @@ export function gameStats(game, card) {
   if (linux) {
     const details = lookup(game);
     const requested = revision;
-    void details.then(async data => {
+    void details.then(data => {
       if (!card.isConnected || requested !== revision) return;
       description.textContent = data.description || "Deskripsi belum tersedia.";
-      completionTitle = data.catalog_title || game.title;
       app = data.steam_app_id ?? installedSteamApp(game);
       if (app) {
         box.ontoggle = () => void loadAchievements();
@@ -325,15 +308,9 @@ export function gameStats(game, card) {
         status.textContent = "Judul ini belum cocok dengan katalog Steam.";
       }
 
-      const hltb = await linux.invoke("game_completion", {
-        title: completionTitle, app: app ?? null,
-      }).catch(() => null);
-      if (!card.isConnected || requested !== revision) return;
-      const main = hltb ? hltb.main_seconds : data.story_seconds;
-      const extras = hltb?.extras_seconds;
-      const full = hltb ? hltb.completion_seconds : data.completion_seconds;
-      if (hltb) completionId = hltb.id;
-      story.textContent = main ? duration(main) : full ? duration(full) : "Belum tersedia";
+      const {story_seconds: main, extras_seconds: extras, completion_seconds: full} = data;
+      const best = main || extras || full;
+      story.textContent = best ? duration(best) : "Belum tersedia";
       const rows = [];
       for (const [label, seconds] of [["Cerita utama", main], ["Cerita + sampingan", extras], ["100%", full]]) {
         if (!seconds) continue;
@@ -347,8 +324,7 @@ export function gameStats(game, card) {
       }
       times.replaceChildren(...rows);
       times.hidden = !rows.length;
-      note.textContent = hltb ? "Sumber HowLongToBeat"
-        : rows.length ? "Sumber IGDB" : "Estimasi belum tersedia di Aether.";
+      note.textContent = rows.length ? "Sumber IGDB" : "Estimasi belum tersedia di IGDB.";
     });
   }
   return update;

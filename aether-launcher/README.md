@@ -116,10 +116,23 @@ Aether memuat poster dan hero dari CDN Steam untuk App ID yang terdeteksi. Untuk
 
 Nama, deskripsi, dan ikon achievement berasal dari katalog publik Steam. Aether membaca progres dari cache lokal Steam untuk profil terakhir atau dari `AppData/Roaming/GSE Saves/<AppID>/achievements.json` pada satu prefix game standalone yang cocok. Progres ditandai belum tersedia jika sumber lokal belum ada, formatnya berbeda, atau beberapa profil bertentangan. Aether tidak mengubah file progres atau menyinkronkannya ke Steam. Waktu bermain berasal dari sesi yang diluncurkan melalui Aether dan disimpan saat sesi selesai di `$XDG_DATA_HOME/aether-launcher/playtime.json` (atau `~/.local/share/aether-launcher/playtime.json`).
 
-Untuk mengaktifkan estimasi bagi semua pengguna, isi variabel repository GitHub Actions `AETHER_IGDB_PROXY_URL` dengan URL dasar HTTPS proxy IGDB yang melayani `POST /v4/games` dan `POST /v4/game_time_to_beats`. Simpan kredensial Twitch hanya di proxy. Build berikutnya akan menghubungi proxy untuk estimasi cerita utama dan 100% tanpa setup di launcher. Pengguna build tanpa proxy masih bisa memakai kredensial IGDB pribadi dari pengaturan dan keyring Secret Service (`libsecret`).
+Estimasi IGDB di detail game menampilkan cerita utama, cerita + konten sampingan, dan 100% saat datanya tersedia. Build dengan proxy Aether memuat angka otomatis. Build tanpa proxy masih mendukung kredensial IGDB pribadi melalui Pengaturan dan keyring Secret Service (`libsecret`).
 
-Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats) dan [IGDB API](https://api-docs.igdb.com/).
+Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats) dan [IGDB API](https://api-docs.igdb.com/#game-time-to-beat).
 
-### Estimasi HowLongToBeat
+#### Deploy proxy IGDB
 
-Detail game menyediakan tombol **Buka HowLongToBeat**. Untuk menampilkan angka langsung di Aether, setel GitHub Actions variable `AETHER_HLTB_PROXY_URL` ke endpoint HTTPS Aether yang memiliki akses ke data HowLongToBeat. Launcher mengirim parameter GET `title` dan `steam_app_id` saat detail dibuka. Endpoint mengembalikan objek JSON dengan `id` numerik HowLongToBeat, `name` yang cocok dengan judul, serta `main_seconds`, `extras_seconds`, dan `completion_seconds` untuk estimasi yang tersedia. Durasi dinyatakan dalam detik. Jika tidak ada kecocokan, kembalikan `null` atau HTTP 404. Saat angka HowLongToBeat belum tersedia, Aether tetap menampilkan estimasi IGDB jika sudah dikonfigurasi.
+1. Daftarkan aplikasi Confidential di [Twitch Developer Console](https://dev.twitch.tv/console/apps).
+2. Dari `aether-launcher/services/igdb`, login ke Wrangler, unggah kredensial sebagai secret Worker, lalu deploy.
+
+   ```sh
+   npx wrangler login
+   npx wrangler secret put IGDB_CLIENT_ID
+   npx wrangler secret put IGDB_CLIENT_SECRET
+   npx wrangler deploy
+   ```
+
+3. Isi variabel repository GitHub Actions `AETHER_IGDB_PROXY_URL` dengan URL dasar HTTPS yang dicetak Wrangler. Gunakan URL tanpa path.
+4. Jalankan workflow **Aether Launcher Linux packages**. Langkah **Check managed IGDB estimates** menguji pencarian The Witcher 3 dan memastikan proxy mengembalikan durasi sebelum membuat paket. Gunakan build dengan log `IGDB proxy: verified` untuk rilis yang mencakup estimasi otomatis.
+
+Worker memproses dua kueri tetap Aether, menyimpan token Twitch di server, dan melakukan cache respons. Batas laju Worker berlaku per lokasi Cloudflare. IGDB tetap menerapkan kuota global untuk kredensial aplikasi.

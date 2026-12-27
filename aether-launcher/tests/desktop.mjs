@@ -39,7 +39,7 @@ try {
         return {source:metadataSources[provider]?"keyring":"none",id:metadataSources[provider],keyring_available:true};
       }
       if(action==="game_metadata")return {
-        story_seconds:72000, completion_seconds:108000, igdb_configured:true,
+        story_seconds:64800, extras_seconds:90000, completion_seconds:122400, igdb_configured:true,
         ...(args.title === "Phantom Blade Zero" ? {
           steam_app_id:4115450,
           description:"A martial arts action RPG.",
@@ -47,10 +47,6 @@ try {
           banner:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_hero.jpg"
         } : {})
       };
-      if(action==="game_completion")return args.app === 4115450 ? {
-        id:1234,main_seconds:64800,extras_seconds:90000,completion_seconds:122400
-      } : null;
-      if(action==="open_completion")return;
       if(action==="game_achievements"){
         if(args.app !== 4115450 || args.id !== "pbz") throw new Error("Wrong game");
         return {progress_available:true,items:[{
@@ -124,9 +120,9 @@ try {
   await page.locator(".stats").getByText("18 jam",{exact:true}).waitFor();
 
   await page.getByText("A martial arts action RPG.").waitFor();
-  await page.getByText("Sumber HowLongToBeat").waitFor();
+  await page.getByText("Sumber IGDB").waitFor();
   await page.getByText("25 jam",{exact:true}).waitFor();
-  await click("Buka HowLongToBeat");
+  await page.getByText("34 jam", {exact:true}).waitFor();
   const settings = page.getByRole("dialog",{name:"Pengaturan game"});
   assert.equal(await settings.isVisible(),false);
   assert.equal(await page.getByLabel("Runner",{exact:true}).isVisible(),false);
@@ -208,7 +204,6 @@ try {
   assert(pbzMetadata.length > 0 && pbzMetadata.every(([, args]) => args.app === null));
   assert(!artworkRequests.some(path => path.includes("/steam/apps/48000/")));
   assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
-  assert(calls.some(([k,v])=>k==="open_completion" && v.title==="Phantom Blade Zero" && v.id===1234));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));
   assert(calls.some(([,v])=>v.action==="restore"&&v.path==="/prefix/ProjectPBZ/SaveGames"));
   for(const op of ["add","hide","show"])assert(calls.some(([k,v])=>k==="library"&&v.action===op));
