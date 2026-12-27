@@ -14,6 +14,7 @@ const listeners = new Set();
 async function refresh(notify = true) {
   settings = await call("settings");
   $("backupPath").textContent = settings.folder ? settings.folder + "/AetherBackups" : "Pilih folder untuk mulai mencadangkan save.";
+  $("connection").textContent = settings.connected ? (settings.pending ? settings.pending+" tertunda" : "Terhubung") : "Belum terhubung";
   $("driveState").textContent = settings.connected
     ? "Terhubung · Backup baru juga diunggah ke OneDrive." + (settings.pending ? " " + settings.pending + " unggahan tertunda." : "")
     : "Opsional · Gunakan akun Microsoft pribadi. Backup lokal tetap bisa digunakan tanpa login.";
@@ -128,7 +129,7 @@ export function savePanel(card, id, locations) {
     if (!settings.folder) {
       const link = row("a", "Atur folder backup lokal");
       link.href = "#saveSettings";
-      link.onclick = () => { $("saveSettings").open = true; };
+      link.onclick = () => { $("saveSettings").dispatchEvent(new Event("show-settings")); };
       body.replaceChildren(link);
       return;
     }

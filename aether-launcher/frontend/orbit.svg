@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 400">
+<defs><linearGradient id="s" x2=".35" y2="1"><stop stop-color="#090c26"/><stop offset=".62" stop-color="#21567d"/><stop offset=".8" stop-color="#78edee"/><stop offset="1" stop-color="#153255"/></linearGradient>
+<radialGradient id="p" cx=".7" cy=".72" r=".74"><stop stop-color="#070b27"/><stop offset=".75" stop-color="#102050"/><stop offset=".96" stop-color="#4ba5ca"/><stop offset="1" stop-color="#e7fff9"/></radialGradient>
+<pattern id="stars" width="113" height="79" patternUnits="userSpaceOnUse"><path stroke="white" d="M11 5h1M40 21h2M70 33h1M17 64h1M60 66h1M92 15h1M101 53h2"/></pattern></defs>
+<path fill="url(#s)" d="M0 0H320V400H0z"/><path fill="url(#stars)" d="M0 0H320V300H0z"/>
+<g transform="translate(166 150) rotate(-28)"><ellipse rx="228" ry="29" fill="none" stroke="#6495d0" stroke-width="10"/><circle r="94" fill="url(#p)"/><path d="M-228 0a228 29 0 0 0 456 0" fill="none" stroke="#bea9ed" stroke-width="10"/><path d="M-245 0a245 39 0 0 0 490 0" stroke="white" fill="none"/></g>
+<circle cx="55" cy="66" r="17" fill="url(#p)"/>
+<path fill="#366481" d="M0 285l92 28 65-17 19 7 79-41 65 24V400H0z"/><path fill="#162747" d="M0 259l50 15 45 48 36-4 48 27 141-52V400H0z"/><path fill="#090d24" d="M0 325l109 33 111-32 30-27 70-16V400H0z"/></svg>

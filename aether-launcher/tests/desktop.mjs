@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch(req){
   const file = new URL(req.url).pathname.slice(1) || "index.html";
-  return ["index.html","main.js","saves.js","style.css"].includes(file) ?
+  return ["index.html","main.js","saves.js","style.css","library.js","metadata.js","summit.svg","orbit.svg","city.svg"].includes(file) ?
     new Response(Bun.file(new URL("../frontend/"+file, import.meta.url))) : new Response("",{status:404});
 }});
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH});
@@ -14,21 +14,23 @@ try {
   page.on("pageerror",e=>errors.push(e.message));
   await page.addInitScript(()=>{
     const calls=window.calls=[];
-    let connected=false;
+    let connected=false,hidden={};
     const name="1780000000000-"+"a".repeat(64)+".aev";
     window.__TAURI__={core:{async invoke(action,args={}){
       calls.push([action,args]);
       if(action==="launcher_version")return "2.0.0-alpha.8";
       if(action==="check_update")return {server:"2.0.0-alpha.9",available:"2.0.0-alpha.9",checked_at:1780000000};
-      if(action==="library")return {folders:[],files:{},hidden:args.action==="hide"?{pbz:"Phantom Blade Zero"}:{}};
+      if(action==="library")return {folders:[],files:{},hidden:args.action==="hide"?(hidden={pbz:"Phantom Blade Zero"}):hidden};
+      if(action==="playtimes")return {pbz:{seconds:3750,sessions:5}};
+      if(action==="game_metadata")return {story_seconds:72000, achievements:[{name:"First victory",unlocked:true}],personal:true,igdb_configured:true};
       if(action==="sessions")return {};
       if(action==="runtime_hint")return true;
-      if(action==="play")return {running:false,message:"Done"};
+      if(action==="play")return {running:true,message:"Playing"};
       if(action==="scan_save_locations")return {supported:true,games:[{
         title:"Phantom Blade Zero",store:"Lokal",installation:"/mnt/DATA/Phantom Blade Zero",
         launch:{id:"pbz",mangohud:true,hud_modes:["fps","fps,ram"],save_checks:["/PBZ/ProjectPBZ/Saved/SaveGames/Steam"],choices:[{executable:"PBZ.exe",runner:"UMU",key:"play",path:"/mnt/DATA/Phantom Blade Zero/PBZ.exe",prefix:"/prefix",runtime:true}]},
         result:{state:"ready",locations:[{source:"candidate",directory:"/prefix/ProjectPBZ/SaveGames"}]}
-      }]};
+      },...["The Witcher 3: Wild Hunt","Elden Ring","Hades II"].map(title=>({title,store:"Steam",result:{state:"unknown"}}))]};
       if(action==="saves")switch(args.action){
         case "settings":return {connected,folder:"/game-backups"};
         case "drivePath":return "OneDrive/Apps/Aether";
@@ -43,17 +45,44 @@ try {
     }}};
   });
   await page.goto(server.url.toString());
-  const click=s=>page.getByText(s,{exact:true}).click();
+  const click=s=>page.getByRole("button",{name:s,exact:true}).click();
+  await page.locator(".tile").first().waitFor();
+  if (process.env.PREVIEW) await page.screenshot({path:"/private/tmp/aether-library.png"});
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("unknown");
+  await click("Hapus filter");
+  await page.locator("#filter").selectOption("missing");
+  assert.equal(await page.locator(".tile").count(),3);
+  await page.locator("#order").selectOption("title");
+  assert.equal(await page.locator(".tile strong").first().textContent(),"Elden Ring");
+  await page.locator("#order").selectOption("recent");
+  await page.locator("#filter").selectOption("all");
+  await page.setViewportSize({width:420,height:520});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=420));
+  await page.setViewportSize({width:1080,height:740});
+  await click("Achievement");
+  await click("Buka pustaka");
+  await click("Pengaturan");
   await page.locator("#checkUpdate").click();
   await page.getByText(/Server 2.0.0-alpha.9/).waitFor();
+  await click("Pustaka");
+  await click("Detail game");
+  await page.getByText("1 jam 2 mnt",{exact:true}).waitFor();
+  await page.getByText("20 jam",{exact:true}).waitFor();
+  await page.locator(".achievement-list summary").click();
+  await page.getByText("First victory · Terbuka",{exact:true}).waitFor();
+  if(process.env.PREVIEW) await page.screenshot({fullPage:true,path:"/private/tmp/aether-detail.png"});
   await page.locator(".overlay-panel summary").click();
   await page.getByLabel("Overlay saat bermain").selectOption("2");
   await page.getByLabel("Posisi").selectOption("bottom-right");
   await page.locator("#scan").click();
   await page.locator(".overlay-panel summary").filter({hasText:"Lengkap"}).waitFor();
-  await page.locator(".play").click();
+  await click("Kembali");
+  await page.locator("#start").click();
   await click("Pasang dan mainkan");
-  await click("Backup dan pemulihan");
+  await page.locator("#recent .shortcut").waitFor();
+  assert(await page.locator("#start").isDisabled());
+  await page.locator(".save-panel summary").click();
   await click("Backup sekarang");
   await click("Pulihkan");
   await page.locator("#restoreDialog button[value=no]").click();
@@ -61,19 +90,25 @@ try {
   await click("Pulihkan");
   await click("Pulihkan di sini");
   await page.getByText("Dipulihkan",{exact:true}).waitFor();
-  await page.locator("#saveSettings summary").click();
+  await click("Backup");
   await click("Hubungkan OneDrive");
+  await page.getByText("Putuskan koneksi").waitFor();
+  await page.locator(".backupItem").first().click();
   await click("Lihat versi OneDrive");
   await page.getByText("Sudah di lokal").waitFor();
+  await click("Backup");
   await click("Lihat lokasi OneDrive");
   await page.getByText("OneDrive/Apps/Aether",{exact:true}).waitFor();
+  await page.locator(".backupItem").first().click();
   await page.getByText(/^Aether-local-test-/).waitFor();
-  await page.locator("#libraryManager summary").click();
+  await click("Tambah game");
   await page.locator("#gameTitle").fill("Other");
   await page.locator("#gameFile").fill("/mnt/game.exe");
   await click("Tambahkan");
+  await page.locator(".tile").first().click();
   await page.locator("#results").getByText("Hapus dari pustaka").click();
   await page.locator("#removeDialog button[value=yes]").click();
+  await click("Kelola pustaka");
   await click("Tampilkan kembali");
   const calls=await page.evaluate(()=>window.calls);
   assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));

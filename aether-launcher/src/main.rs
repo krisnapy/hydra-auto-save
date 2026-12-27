@@ -29,7 +29,11 @@ mod linux;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod manifest;
 #[cfg(any(target_os = "linux", all(test, unix)))]
+mod metadata;
+#[cfg(any(target_os = "linux", all(test, unix)))]
 mod onedrive;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod playtime;
 #[cfg(any(windows, target_os = "linux", test))]
 mod standalone;
 mod updates;
@@ -80,7 +84,9 @@ fn main() {
         launch::runtime_hint,
         launch::play,
         launch::install_vcredist,
-        launch::sessions
+        launch::sessions,
+        metadata::game_metadata,
+        playtime::playtimes
     ]);
     #[cfg(not(any(target_os = "linux", all(test, unix))))]
     let builder = builder.invoke_handler(tauri::generate_handler![

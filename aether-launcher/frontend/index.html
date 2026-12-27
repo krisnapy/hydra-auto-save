@@ -9,19 +9,47 @@
   </head>
   <body>
     <aside class="sidebar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">A</span> Aether Launcher</div>
+      <div class="brand"><svg width="32" height="30" viewBox="0 0 32 30" aria-hidden="true"><path fill="#ada5ff" d="M0 28 16 1l16 27H22l-6-10-6 10Z"/></svg>Aether</div>
       <nav aria-label="Navigasi utama">
-        <a href="#pustaka" aria-current="page">Pustaka game</a>
+        <button data-page="library" data-icon="grid" aria-current="page">Pustaka</button>
+        <button data-page="achievements" data-icon="cup">Achievement</button>
+        <button data-page="backup" data-icon="cloud">Backup</button>
+        <button data-page="settings" data-icon="settings" id="preferences">Pengaturan</button>
       </nav>
+      <section id="recent" hidden><h2>Baru dimainkan</h2><div></div></section>
+      <button data-page="backup" id="cloud" hidden><span data-icon="cloud">OneDrive</span><small id="connection">Memeriksa koneksi…</small></button>
     </aside>
-    <main id="pustaka" tabindex="-1">
+    <main>
       <header>
-        <div>
-          <h1>Pustaka game</h1>
-          <p>Game terpasang di perangkat ini dan partisi yang terhubung.</p>
-        </div>
-        <button id="scan" type="button">Periksa ulang</button>
+        <label class="search" data-icon="search"><input type="search" id="search" placeholder="Cari game di pustaka" aria-label="Cari game di pustaka"><kbd>Ctrl K</kbd></label>
+        <button id="scan" title="Periksa ulang" aria-label="Periksa ulang" data-icon="refresh"></button>
+        <button id="manage" hidden>Kelola pustaka</button>
+        <button id="add" data-icon="plus" hidden>Tambah game</button>
       </header>
+      <section id="library" class="view">
+        <div id="hero" hidden>
+          <div id="heroArt" aria-hidden="true"></div><strong id="highlight"></strong><h1 id="featured"></h1><p id="origin"></p>
+          <div class="save-row"><button id="start" data-icon="play">Mainkan</button><button id="detail">Detail game</button></div>
+        </div>
+        <div class="bar"><h2>Koleksi saya</h2><span id="count"></span>
+          <select id="filter" aria-label="Filter koleksi"><option value="all">Semua game</option><option value="ready">Lokasi ditemukan</option><option value="missing">Belum ditemukan</option></select>
+          <select id="order" aria-label="Urutan koleksi"><option value="recent">Terakhir main</option><option value="title">Judul A–Z</option></select>
+        </div>
+        <p id="feedback" role="status"></p>
+        <div id="tiles"></div>
+        <div id="noMatch" hidden><p>Game tidak ditemukan dalam koleksi.</p><button id="clear">Hapus filter</button></div>
+      </section>
+      <section id="details" class="view" hidden>
+        <button id="back" data-icon="back">Kembali</button>
+        <section id="results" aria-label="Detail game" aria-busy="true"></section>
+      </section>
+      <section id="achievements" class="view" hidden>
+        <h1>Achievement</h1>
+        <p>Pilih game untuk melihat achievement Steam.</p>
+        <div id="achievementGames"></div>
+        <button data-page="library">Buka pustaka</button>
+      </section>
+      <section id="settings" class="view" hidden><h1>Pengaturan</h1>
       <details id="gamePolicy" class="game" hidden>
         <summary>Saat bermain · Daya dan tray</summary>
         <div class="save-body">
@@ -30,21 +58,6 @@
           <p>Berlaku saat game berikutnya dijalankan. Buka ikon Aether untuk kembali. Pilih Keluar di tray untuk menghentikan Aether dan perlindungan daya.</p>
         </div>
       </details>
-      <details id="libraryManager" class="game" hidden>
-        <summary>Kelola pustaka · Tambah game atau folder</summary>
-        <form id="libraryForm" class="save-body">
-          <select id="libraryKind" aria-label="Jenis sumber"><option value="add">Game manual</option><option value="folder">Folder pustaka</option></select>
-          <input id="gameTitle" type="text" placeholder="Judul game" aria-label="Judul game">
-          <input id="gameFile" type="text" placeholder="/mnt/Games/Example/Game.exe" aria-label="Jalur file atau folder" required>
-          <div class="save-row"><button type="button" id="browseGame">Telusuri…</button><button>Tambahkan</button></div>
-        </form>
-        <p>Pilih .exe atau ELF untuk satu game, atau folder untuk dipindai setiap kali pustaka diperiksa. Melupakan sumber tidak menghapus file.</p>
-        <p id="libraryStatus" role="status"></p><div id="manualList"></div>
-      </details>
-      <dialog id="removeDialog" class="game"><form method="dialog" class="save-body">
-        <h2 id="removeTitle"></h2><p>Game akan disembunyikan sampai Anda menampilkannya kembali di Kelola pustaka. File game, prefix dan backup tetap tersimpan.</p>
-        <div class="save-row"><button value="no" autofocus>Batal</button><button value="yes">Hapus dari pustaka</button></div>
-      </form></dialog>
       <section class="update" aria-label="Pembaruan Aether">
         <div>
           <strong id="version">Aether Launcher</strong>
@@ -58,44 +71,7 @@
         <button id="later" hidden>Nanti</button>
         <button id="install" hidden>Pasang dan mulai ulang</button>
       </section>
-      <details id="saveSettings" class="game" hidden>
-        <summary>Pengaturan save · Lokal dan OneDrive</summary>
-        <div class="save-body">
-          <strong>Backup lokal</strong>
-          <code class="play-path" id="backupPath"></code>
-          <p>Jika folder diganti, backup lama tetap di tempatnya. Pilihan otomatis dan antrean unggahan direset.</p>
-          <div class="save-row"><button id="choose">Pilih folder</button></div>
-          <strong>OneDrive</strong>
-          <p id="driveState"></p>
-          <code id="drivePath" class="play-path">OneDrive/Apps/[folder aplikasi]/Aether-[ID game]-[versi].aev</code>
-          <div><button id="locateDrive" hidden>Lihat lokasi OneDrive</button></div>
-          <div class="save-row"><button id="connect">Hubungkan OneDrive</button></div>
-          <div id="login" hidden>
-            <code id="loginUrl"></code>
-            <strong id="deviceCode"></strong>
-            <div class="save-row"><button id="openLogin">Buka login Microsoft</button><button id="cancelLogin">Batalkan</button></div>
-          </div>
-          <p role="status" id="settingsStatus"></p>
-        </div>
-      </details>
-      <dialog id="runtimeDialog" class="game">
-        <form method="dialog" class="save-body">
-          <h2>Pasang Visual C++ sebelum bermain?</h2>
-          <p>Folder game menunjukkan kemungkinan kebutuhan Visual C++ 2015–2022. Aether belum bisa memastikan. Anda juga bisa memasangnya nanti melalui Prefix dan komponen Windows.</p>
-          <div class="save-row"><button value="yes">Pasang dan mainkan</button><button value="skip" autofocus>Lewati dan mainkan</button></div>
-        </form>
-      </dialog>
-      <dialog id="restoreDialog" class="game">
-        <form method="dialog" class="save-body">
-          <h2>Pulihkan save?</h2>
-          <code id="restoreTarget" class="play-path"></code>
-          <p>Tutup game terlebih dahulu. Aether akan membuat salinan pengaman lokal lalu mengganti file dengan nama yang sama. File lain tetap ada.</p>
-          <div class="save-row"><button value="no" autofocus>Batal</button><button value="yes">Pulihkan di sini</button></div>
-        </form>
-      </dialog>
-      <p id="feedback" role="status"></p>
-      <section id="results" aria-label="Hasil deteksi" aria-busy="true"></section>
-      <details><summary>Data lokasi save · Ludusavi Manifest</summary>
+      <details class="game"><summary>Data lokasi save · Ludusavi Manifest</summary>
         <p>Linux memeriksa pembaruan data setiap hari. Klik Periksa ulang untuk memindai dengan data terbaru. Sumber data dari PCGamingWiki dan Steam melalui Ludusavi Manifest.</p>
         <pre style="white-space:pre-wrap">MIT License
 
@@ -121,6 +97,60 @@ SOFTWARE.
 
 </pre>
       </details>
+      </section>
+      <section id="backup" class="view" hidden><h1>Backup</h1>
+      <details id="saveSettings" class="game" hidden>
+        <summary>Pengaturan save · Lokal dan OneDrive</summary>
+        <div class="save-body">
+          <strong>Backup lokal</strong>
+          <code class="play-path" id="backupPath"></code>
+          <p>Jika folder diganti, backup lama tetap di tempatnya. Pilihan otomatis dan antrean unggahan direset.</p>
+          <div class="save-row"><button id="choose">Pilih folder</button></div>
+          <strong>OneDrive</strong>
+          <p id="driveState"></p>
+          <code id="drivePath" class="play-path">OneDrive/Apps/[folder aplikasi]/Aether-[ID game]-[versi].aev</code>
+          <div><button id="locateDrive" hidden>Lihat lokasi OneDrive</button></div>
+          <div class="save-row"><button id="connect">Hubungkan OneDrive</button></div>
+          <div id="login" hidden>
+            <code id="loginUrl"></code>
+            <strong id="deviceCode"></strong>
+            <div class="save-row"><button id="openLogin">Buka login Microsoft</button><button id="cancelLogin">Batalkan</button></div>
+          </div>
+          <p role="status" id="settingsStatus"></p>
+        </div>
+      </details>
+        <h2>Save per game</h2><div id="backupGames"></div>
+      </section>
+      <dialog id="libraryManager" class="game" aria-labelledby="manageTitle">
+        <div class="bar"><h2 id="manageTitle">Kelola pustaka</h2><button id="closeManager" aria-label="Tutup">×</button></div>
+        <form id="libraryForm" class="save-body">
+          <select id="libraryKind" aria-label="Jenis sumber"><option value="add">Game manual</option><option value="folder">Folder pustaka</option></select>
+          <input id="gameTitle" type="text" placeholder="Judul game" aria-label="Judul game">
+          <input id="gameFile" type="text" placeholder="/mnt/Games/Example/Game.exe" aria-label="Jalur file atau folder" required>
+          <div class="save-row"><button type="button" id="browseGame">Telusuri…</button><button>Tambahkan</button></div>
+        </form>
+        <p>Pilih .exe atau ELF untuk satu game, atau folder untuk dipindai setiap kali pustaka diperiksa. Melupakan sumber tidak menghapus file.</p>
+        <p id="libraryStatus" role="status"></p><div id="manualList"></div>
+      </dialog>
+      <dialog id="runtimeDialog" class="game">
+        <form method="dialog" class="save-body">
+          <h2>Pasang Visual C++ sebelum bermain?</h2>
+          <p>Folder game menunjukkan kemungkinan kebutuhan Visual C++ 2015–2022. Aether belum bisa memastikan. Anda juga bisa memasangnya nanti melalui Prefix dan komponen Windows.</p>
+          <div class="save-row"><button value="yes">Pasang dan mainkan</button><button value="skip" autofocus>Lewati dan mainkan</button></div>
+        </form>
+      </dialog>
+      <dialog id="restoreDialog" class="game">
+        <form method="dialog" class="save-body">
+          <h2>Pulihkan save?</h2>
+          <code id="restoreTarget" class="play-path"></code>
+          <p>Tutup game terlebih dahulu. Aether akan membuat salinan pengaman lokal lalu mengganti file dengan nama yang sama. File lain tetap ada.</p>
+          <div class="save-row"><button value="no" autofocus>Batal</button><button value="yes">Pulihkan di sini</button></div>
+        </form>
+      </dialog>
+      <dialog id="removeDialog" class="game"><form method="dialog" class="save-body">
+        <h2 id="removeTitle"></h2><p>Game akan disembunyikan sampai Anda menampilkannya kembali di Kelola pustaka. File game, prefix dan backup tetap tersimpan.</p>
+        <div class="save-row"><button value="no" autofocus>Batal</button><button value="yes">Hapus dari pustaka</button></div>
+      </form></dialog>
     </main>
   </body>
 </html>

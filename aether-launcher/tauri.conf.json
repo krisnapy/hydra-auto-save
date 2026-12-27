@@ -1,6 +1,6 @@
 {
   "productName": "Aether Launcher",
-  "version": "2.0.0-alpha.11",
+  "version": "2.0.0-alpha.12",
   "identifier": "com.aetherlauncher.desktop",
   "build": {
     "frontendDist": "frontend"
@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' https://shared.cloudflare.steamstatic.com https://images.igdb.com; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {

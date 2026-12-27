@@ -1,3 +1,5 @@
+import {artwork, gameStats, loadPlaytimes, onPlaytime} from "./metadata.js";
+import {libraryView} from "./library.js";
 import {setupSaves,resetSaves,savePanel} from "./saves.js";
 const button = document.querySelector("#scan");
 const feedback = document.querySelector("#feedback");
@@ -18,14 +20,18 @@ const messages = {
 
 const controls = new Map();
 let timer;
+const runningGames = new Set();
 function track(id, state) {
+  if (state.running) runningGames.add(id);
+  else if (runningGames.delete(id)) void loadPlaytimes();
+  view.session(id,state.running);
   controls.get(id)?.(state);
   if (state.running && !timer && !document.hidden) timer = setTimeout(refreshSessions, 5000);
 }
 
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden){clearTimeout(timer); timer=null;}
-  else if(controls.size)void refreshSessions();
+  else if(linux)void refreshSessions();
 });
 async function refreshSessions() {
   clearTimeout(timer);
@@ -246,6 +252,7 @@ function launchControls(card, heading, { id, choices, needs_runner, unavailable 
       }
       const state = await window.__TAURI__.core.invoke("play", {...args, ...hud.args(), preventIdle:byId("preventIdle").checked, trayOnPlay:byId("trayOnPlay").checked, autoRuntime:auto.checked, approveVc});
       launched = state.running;
+      if (launched) view.played(id);
       track(id, state);
     } catch (error) {
       track(id, { running: false, message: String(error) });
@@ -281,10 +288,15 @@ async function changeLibrary(action,path,title) {
     if(action==="list")return;
     if(action==="add"||action==="folder")byId("libraryForm").reset();
     byId("gameTitle").hidden=byId("libraryKind").value==="folder";
+    if(action==="add"||action==="folder"||action==="hide"){
+      manager.close();
+      byId("clear").click();
+      view.navigate("library");
+    }
     await scan();
     status.textContent=action==="forget"?"Sumber dilupakan. Game yang terdeteksi otomatis bisa tetap muncul.":"Pustaka diperbarui.";
     if(action==="hide")feedback.textContent+=" Game disembunyikan. Buka Kelola pustaka untuk menampilkannya kembali.";
-  }catch(error){manager.open=true;status.textContent=String(error);status.scrollIntoView({block:"center"});}
+  }catch(error){if(!manager.open)manager.showModal();status.textContent=String(error);status.scrollIntoView({block:"center"});}
 }
 if(linux){
   byId("gamePolicy").hidden=false;
@@ -293,8 +305,17 @@ if(linux){
     input.checked=localStorage.getItem(key)!=="off";
     input.onchange=()=>localStorage.setItem(key,input.checked?"on":"off");
   }
-  manager.hidden=false;
-  manager.ontoggle=()=>{if(manager.open)void changeLibrary("list");};
+  byId("cloud").hidden=byId("manage").hidden=byId("add").hidden=false;
+  byId("manage").onclick=byId("add").onclick=event=>{
+    manager.showModal();
+    if(event.currentTarget.id==="add"){
+      byId("libraryKind").value="add";
+      byId("gameTitle").hidden=false;
+      byId("gameTitle").focus();
+    }
+    void changeLibrary("list");
+  };
+  byId("closeManager").onclick=()=>manager.close();
   const kind=byId("libraryKind"),path=byId("gameFile"),title=byId("gameTitle");
   kind.onchange=()=>{title.hidden=kind.value==="folder";path.value="";title.value="";};
   byId("browseGame").onclick=async()=>{
@@ -329,6 +350,7 @@ function gameCard({ launch, title, steam_app_id, store, installation, result }) 
       dialog.onclose=()=>{if(dialog.returnValue==="yes")void changeLibrary("hide",launch.id,title);};
       dialog.showModal();
     };
+    remove.className = "remove-game";
     card.append(remove);
   }
   const details = document.createElement("details");
@@ -395,19 +417,16 @@ async function scan() {
       return;
     }
     const { supported, games } = await invoke("scan_save_locations");
-    controls.clear();
-    resetSaves();
-    results.replaceChildren(...games.map(gameCard));
-    if (controls.size) void refreshSessions();
+    view.update(games);
+    if (linux && !controls.size && games.length) void refreshSessions();
     if (!supported) {
       feedback.textContent = "Deteksi game dan lokasi save tersedia di Windows dan Linux.";
     } else if (!games.length) {
       feedback.textContent = "Belum ada game terdeteksi. Pastikan pustaka game bisa diakses.";
     } else {
-      feedback.textContent = `${games.length} game terdeteksi.`;
+      feedback.textContent = "";
     }
   } catch (error) {
-    results.replaceChildren();
     feedback.textContent = `Deteksi gagal. ${String(error)}`;
   } finally {
     results.setAttribute("aria-busy", "false");
@@ -415,8 +434,31 @@ async function scan() {
   }
 }
 
+let viewUpdate;
+onPlaytime(() => viewUpdate?.());
+const view = libraryView(game => {
+  controls.clear();
+  resetSaves();
+  if (game) {
+    const card = gameCard(game);
+    results.replaceChildren(card);
+    const banner = element("div", "", "detail-art");
+    card.querySelector(".game-heading").prepend(banner);
+    artwork(game, banner, "banner");
+    viewUpdate = gameStats(game, card, () => {
+      artwork(game, banner, "banner");
+      view.refreshArtwork(game);
+    });
+  } else {
+    results.replaceChildren();
+    viewUpdate = undefined;
+  }
+  if (controls.size) void refreshSessions();
+});
+byId("saveSettings").addEventListener("show-settings",()=>view.navigate("backup"));
 button.addEventListener("click", scan);
 void scan();
+void loadPlaytimes();
 
 async function setupUpdates() {
   const api = window.__TAURI__;
@@ -446,6 +488,7 @@ async function setupUpdates() {
       status.textContent = info + " · " + date + (report.cached ? " (cache)" : "") +
         (report.fallback_failed ? " · API cadangan gagal" : "") + " · " + (pending ? "Versi " + pending + " siap dipasang." : "Tidak ada versi lebih baru di kanal ini.");
       install.hidden = later.hidden = !pending;
+      byId("preferences").classList.toggle("pending",!!pending);
     } catch (error) {
       status.textContent = "Update belum tersedia. " + String(error);
     } finally {
@@ -459,6 +502,7 @@ async function setupUpdates() {
   };
   later.onclick = () => {
     install.hidden = later.hidden = true;
+    byId("preferences").classList.remove("pending");
     status.textContent = "Update ditunda. Pilih Cek update untuk melanjutkan.";
   };
   install.onclick = async () => {

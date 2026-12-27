@@ -109,3 +109,16 @@ Di **Pengaturan save**, hubungkan OneDrive dan pilih **Lihat lokasi OneDrive**. 
 **Saat bermain · Daya dan tray** menyediakan dua opsi aktif secara default. Aether meminta pencegahan idle dan suspend otomatis melalui D-Bus selama sesi game. Kunci manual tetap tersedia. Status permintaan tampil di kartu game. Steam perlu terdeteksi dari proses game di folder instalasi. Jika game memakai launcher eksternal yang tidak terdeteksi, periksa status daya desktop.
 
 Setelah tiga detik Aether melepas jendela WebKit jika tray terdeteksi. Jalankan Aether lagi atau pilih **Buka Aether Launcher** di tray untuk kembali ke proses yang sama. **Keluar** menghentikan pemantauan, backup setelah bermain dan pencegahan idle. Perubahan berlaku untuk sesi game berikutnya.
+
+### Metadata game di Linux
+
+Aether memuat artwork Steam dari CDN Steam ketika deteksi menemukan App ID. Ilustrasi bawaan tampil saat aset tidak tersedia. Waktu bermain yang ditampilkan berasal dari sesi yang diluncurkan melalui Aether dan disimpan saat sesi selesai di `$XDG_DATA_HOME/aether-launcher/playtime.json` (atau `~/.local/share/aether-launcher/playtime.json`).
+
+Jalankan Aether dengan variabel lingkungan berikut untuk mengaktifkan sumber tambahan. Tutup Aether lewat menu **Keluar** di tray sebelum menjalankannya kembali dengan lingkungan baru.
+
+| Variabel | Data |
+|---|---|
+| `AETHER_STEAM_KEY` dan `AETHER_STEAM_ID` | Progres achievement pribadi untuk SteamID64. Jika Steam menolak akses atau kredensial belum tersedia, Aether mencoba persentase global. |
+| `AETHER_IGDB_ID` dan `AETHER_IGDB_SECRET` | ID dan secret aplikasi Twitch yang diizinkan mengakses IGDB. Aether mencari judul saat detail dibuka dan memakai hasil dengan satu kecocokan judul. Jika tersedia, hasil mencakup artwork dan estimasi cerita utama serta 100%. |
+
+Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats) dan [IGDB API](https://api-docs.igdb.com/).

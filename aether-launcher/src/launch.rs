@@ -620,6 +620,7 @@ impl Target {
         let output = fs::File::create(&log).map_err(|e| e.to_string())?;
         let mut child = Self::process(&mut cmd, output)?;
         let steam = matches!(self.runner, Runner::Steam(_));
+        let started = (!installing && !steam).then(std::time::Instant::now);
         let state = Session {
             running: true,
             message: if let Some(names) = components {
@@ -634,6 +635,7 @@ impl Target {
         let id = self.id.clone();
         sessions.insert(id.clone(), state.clone());
         std::thread::spawn(move || {
+            let mut started = started;
             let mut gaming = if !installing && !steam {
                 policy.enter(&id)
             } else {
@@ -652,6 +654,7 @@ impl Target {
                         .open(&log)
                         .map_err(|e| e.to_string())?;
                     let mut resumed = Self::process(&mut cmd, output)?;
+                    started = Some(std::time::Instant::now());
                     gaming = policy.enter(&id);
                     resumed.wait().map_err(|e| e.to_string())
                 })();
@@ -663,19 +666,28 @@ impl Target {
             {
                 let observed = wait_for_game(&target.root, steam, || {
                     if steam {
+                        started = Some(std::time::Instant::now());
                         gaming = policy.enter(&id)
                     }
                 });
                 confirmed |= observed;
             }
             drop(gaming);
-            let message=match result{
+            #[cfg(not(test))]
+            let playtime_error = started
+                .filter(|_| result.is_ok() && !installing && confirmed)
+                .and_then(|start| crate::playtime::record(&id, start).err());
+            let mut message=match result{
                 Ok(status) if status.success()&&installing=>"Winetricks selesai. Coba jalankan game kembali.".into(),
                 Ok(status) if status.success()&&!confirmed=>"Proses Steam tidak terkonfirmasi. Periksa pengaturan daya dan backup secara manual.".into(),
                 Ok(status) if status.success()=>crate::backups::after_exit(&id).unwrap_or_else(|e|format!("Backup otomatis gagal. {e}")),
                 Ok(status) => format!("Proses gagal ({status}). Lihat {}", log.display()),
                 Err(e) => e.to_string(),
             };
+            #[cfg(not(test))]
+            if let Some(error) = playtime_error {
+                message.push_str(&format!(" Waktu main gagal disimpan. {error}"));
+            }
             SESSIONS.lock().unwrap().insert(
                 id,
                 Session {
