@@ -22,7 +22,9 @@ try {
     const status = failure?.upstream_status;
     const upstream = Number.isInteger(status) && status >= 400 && status <= 599
       ? ` (upstream API.SH HTTP ${status})` : "";
-    assert.fail(`API.SH proxy returned HTTP ${response.status}${upstream}`);
+    const stage = ["upstream_connect", "upstream_payload", "worker_runtime"].includes(failure?.failure)
+      ? ` (${failure.failure})` : "";
+    assert.fail(`API.SH proxy returned HTTP ${response.status}${upstream}${stage}`);
   }
   const estimate = await response.json();
   const normalized = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");

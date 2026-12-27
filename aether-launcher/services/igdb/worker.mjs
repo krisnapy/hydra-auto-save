@@ -3,8 +3,8 @@ const timesQuery = /^fields hastily,normally,completely; where game_id = [1-9][0
 let token;
 let pendingToken;
 
-function error(status, upstreamStatus) {
-  return Response.json({error: status, upstream_status: upstreamStatus}, {
+function error(status, upstreamStatus, failure) {
+  return Response.json({error: status, upstream_status: upstreamStatus, failure}, {
     status, headers: {"Cache-Control": "no-store"},
   });
 }
@@ -86,14 +86,15 @@ async function completion(request, url, env, ctx) {
   upstream.searchParams.set("raw", "0");
   const response = await fetch(upstream, {
     headers: {"x-api-key": env.APISH_KEY, Accept: "application/json"},
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(25000),
-  });
+  }).catch(() => null);
+  if (!response) return error(502, undefined, "upstream_connect");
   let estimate = null;
   if (response.status !== 404) {
     if (!response.ok) return error(response.status === 429 ? 429 : 502, response.status);
-    const data = await response.json();
-    if (!Array.isArray(data.items)) return error(502);
+    const data = await response.json().catch(() => null);
+    if (!Array.isArray(data?.items)) return error(502, undefined, "upstream_payload");
     const matches = data.items.filter(item => typeof item?.name === "string"
       && Number.isSafeInteger(item.id) && item.id > 0
       && normalized(item.name) === key);
@@ -118,7 +119,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/v1/estimates") {
-      return completion(request, url, env, ctx).catch(failure => error(failure?.name === "TimeoutError" ? 504 : 502));
+      return completion(request, url, env, ctx).catch(() => error(502, undefined, "worker_runtime"));
     }
     const resource = url.pathname === "/v4/games" ? gamesQuery
       : url.pathname === "/v4/game_time_to_beats" ? timesQuery : null;
