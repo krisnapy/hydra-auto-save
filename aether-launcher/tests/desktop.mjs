@@ -12,6 +12,9 @@ try {
   page.setDefaultTimeout(4000);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
+  await page.route("https://shared.cloudflare.steamstatic.com/**", route =>
+    route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'}));
+
   await page.addInitScript(()=>{
     const calls=window.calls=[];
     let connected=false,hidden={};
@@ -33,10 +36,14 @@ try {
         return {source:metadataSources[provider]?"keyring":"none",id:metadataSources[provider],keyring_available:true};
       }
       if(action==="game_metadata")return {
-        story_seconds:metadataSources.igdb ? 72000 : null,
-        achievements:metadataSources.steam ? [{name:"First victory",unlocked:true}] : [],
-        personal:!!metadataSources.steam,igdb_configured:!!metadataSources.igdb
+        story_seconds:72000, completion_seconds:108000, igdb_configured:true,
+        ...(args.title === "Phantom Blade Zero" ? {
+          steam_app_id:4115450,
+          cover:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_capsule.jpg",
+          banner:"https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/hashed/library_hero.jpg"
+        } : {})
       };
+      if(action==="achievement_catalog")return args.app===4115450?["First victory"]:[];
       if(action==="sessions")return {};
       if(action==="runtime_hint")return true;
       if(action==="play")return {running:true,message:"Playing"};
@@ -61,6 +68,8 @@ try {
   await page.goto(server.url.toString());
   const click=s=>page.getByRole("button",{name:s,exact:true}).click();
   await page.locator(".tile").first().waitFor();
+  await page.locator('.tile img[src*="/4115450/hashed/library_capsule.jpg"]').waitFor();
+  await page.locator('#heroArt img[src*="/4115450/hashed/library_hero.jpg"]').waitFor();
   if (process.env.PREVIEW) await page.screenshot({path:"/private/tmp/aether-library.png"});
   await page.keyboard.press("Control+k");
   await page.keyboard.type("unknown");
@@ -78,16 +87,9 @@ try {
   await click("Buka pustaka");
   await click("Pengaturan");
   await page.locator("#metadataSettings summary").click();
-  const steamForm = page.locator('[data-provider="steam"]');
   const igdbForm = page.locator('[data-provider="igdb"]');
-  await steamForm.getByText("Belum dikonfigurasi.").waitFor();
-  await steamForm.getByLabel("SteamID64").fill("76561197960271872");
-  await steamForm.getByLabel("Steam Web API key").fill("testSteamKey");
-  await click("Simpan Steam");
-  await steamForm.getByText("Tersimpan di keyring.",{exact:false}).waitFor();
-  assert.equal(await steamForm.getByLabel("Steam Web API key").inputValue(),"");
-  await click("Tes Steam");
-  await steamForm.getByText("Tes koneksi berhasil.",{exact:false}).waitFor();
+  assert.equal(await page.locator('[data-provider="steam"]').count(),0);
+  await igdbForm.getByText("Belum dikonfigurasi.",{exact:true}).waitFor();
   await igdbForm.getByLabel("Client ID",{exact:true}).fill("testClient");
   await igdbForm.getByLabel("Client Secret",{exact:true}).fill("testSecret");
   await click("Simpan IGDB");
@@ -103,7 +105,9 @@ try {
   await page.getByText("1 jam 2 mnt",{exact:true}).waitFor();
   await page.getByText("20 jam",{exact:true}).waitFor();
   await page.locator(".achievement-list summary").click();
-  await page.getByText("First victory · Terbuka",{exact:true}).waitFor();
+  await page.getByText("Bermain 1 jam · Terbuka",{exact:true}).waitFor();
+  await page.getByRole("checkbox",{name:"First victory"}).check();
+  await page.getByText("3 / 4",{exact:true}).waitFor();
   if (process.env.PREVIEW) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({path:"/private/tmp/aether-detail.png"});
@@ -152,13 +156,16 @@ try {
   await igdbForm.getByText("Belum dikonfigurasi.").waitFor();
   await click("Pustaka");
   await click("Detail game");
-  await page.getByText("Estimasi memakai IGDB jika terhubung.").waitFor();
-  assert.equal(await page.getByText("20 jam",{exact:true}).count(),0);
+  await page.getByText("20 jam",{exact:true}).waitFor();
   const calls=await page.evaluate(()=>window.calls);
   assert(calls.some(([k,v])=>k==="play" && v.preventIdle && v.trayOnPlay && v.autoRuntime && v.approveVc && v.overlay===2 && v.position==="bottom-right"));
   assert(calls.some(([k,v])=>k==="check_update" && v.manual));
   assert(calls.some(([,v])=>v.action==="restore"&&v.path==="/prefix/ProjectPBZ/SaveGames"));
   for(const op of ["add","hide","show"])assert(calls.some(([k,v])=>k==="library"&&v.action===op));
+  await page.reload();
+  await click("Detail game");
+  await page.locator(".achievement-list summary").click();
+  assert.equal(await page.getByRole("checkbox",{name:"First victory"}).isChecked(),true);
   assert.deepEqual(errors,[]);
   console.log("Desktop smoke passed");
 }finally{await browser.close();server.stop();}

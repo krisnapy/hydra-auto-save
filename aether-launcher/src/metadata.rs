@@ -13,17 +13,8 @@ pub struct Metadata {
     banner: Option<String>,
     story_seconds: Option<u64>,
     completion_seconds: Option<u64>,
-    achievements: Vec<Achievement>,
-    personal: bool,
+    steam_app_id: Option<u32>,
     igdb_configured: bool,
-    steam_configured: bool,
-}
-
-#[derive(Clone, Serialize)]
-struct Achievement {
-    name: String,
-    unlocked: Option<bool>,
-    percent: Option<f64>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -89,20 +80,139 @@ fn image(value: &Value, size: &str) -> Option<String> {
     ))
 }
 
+fn normalized(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn unique_match<T: Eq>(
+    items: &Value,
+    title: &str,
+    identify: impl Fn(&Value) -> Option<T>,
+) -> Option<T> {
+    let title = normalized(title);
+    if title.is_empty() {
+        return None;
+    }
+    let mut matches = items
+        .as_array()?
+        .iter()
+        .filter(|item| {
+            item["name"]
+                .as_str()
+                .is_some_and(|name| normalized(name) == title)
+        })
+        .filter_map(identify);
+    let first = matches.next()?;
+    matches.all(|id| id == first).then_some(first)
+}
+
+fn steam_app(client: &Client, title: &str) -> Option<u32> {
+    let response = json(
+        client
+            .get("https://store.steampowered.com/api/storesearch/")
+            .query(&[("term", title), ("l", "english"), ("cc", "US")])
+            .send()
+            .ok()?,
+    )?;
+    unique_match(&response["items"], title, |item| {
+        if item["type"].as_str() != Some("app") {
+            return None;
+        }
+        u32::try_from(item["id"].as_u64()?)
+            .ok()
+            .filter(|id| *id > 0)
+    })
+}
+
+fn steam_art_url(app: u32, assets: &Value, names: &[&str]) -> Option<String> {
+    let file = names.iter().find_map(|name| {
+        let file = assets[*name].as_str()?;
+        let valid = file.len() <= 190
+            && file
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            && file
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"/_.-".contains(&c));
+        valid.then_some(file)
+    })?;
+    Some(format!(
+        "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{app}/{file}"
+    ))
+}
+
+fn steam_art(client: &Client, app: u32, output: &mut Metadata) -> Option<()> {
+    let query = serde_json::json!({
+        "ids": [{"appid": app}],
+        "context": {"language": "english", "country_code": "US"},
+        "data_request": {"include_assets": true}
+    });
+    let value = json(
+        client
+            .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+            .query(&[("input_json", query.to_string())])
+            .send()
+            .ok()?,
+    )?;
+    let game = value["response"]["store_items"]
+        .as_array()?
+        .iter()
+        .find(|item| item["appid"].as_u64() == Some(u64::from(app)))?;
+    let assets = &game["assets"];
+    output.cover = steam_art_url(app, assets, &["library_capsule", "main_capsule"]);
+    output.banner = steam_art_url(app, assets, &["library_hero", "hero_capsule", "header"]);
+    Some(())
+}
+
+fn proxy() -> Option<&'static str> {
+    let base = option_env!("AETHER_IGDB_PROXY_URL")?
+        .trim()
+        .trim_end_matches('/');
+    let url = reqwest::Url::parse(base).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then_some(base)
+}
+
 fn igdb(
     client: &Client,
     title: &str,
-    credentials: &Credentials,
+    credentials: Option<&Credentials>,
     revision: u64,
     output: &mut Metadata,
 ) -> Option<()> {
-    let token = token(client, &credentials.id, &credentials.secret, revision)?;
-    let query = |endpoint: &str, body: String| {
-        json(
+    let endpoint = proxy();
+    let token = if endpoint.is_none() {
+        let credentials = credentials?;
+        Some(token(
+            client,
+            &credentials.id,
+            &credentials.secret,
+            revision,
+        )?)
+    } else {
+        None
+    };
+    let query = |resource: &str, body: String| {
+        let request = if let Some(base) = endpoint {
+            client.post(format!("{base}/v4/{resource}"))
+        } else {
             client
-                .post(format!("https://api.igdb.com/v4/{endpoint}"))
-                .header("Client-ID", &credentials.id)
-                .bearer_auth(&token)
+                .post(format!("https://api.igdb.com/v4/{resource}"))
+                .header("Client-ID", &credentials?.id)
+                .bearer_auth(token.as_deref()?)
+        };
+        json(
+            request
+                .header("Accept", "application/json")
                 .body(body)
                 .send()
                 .ok()?,
@@ -110,19 +220,18 @@ fn igdb(
     };
     let name = serde_json::to_string(title).ok()?;
     let games = query("games", format!("search {name}; fields name,cover.image_id,artworks.image_id,screenshots.image_id; limit 20;"))?;
-    let mut matches = games.as_array()?.iter().filter(|game| {
-        game["name"]
-            .as_str()
-            .is_some_and(|name| name.to_lowercase() == title.to_lowercase())
-    });
-    let game = matches.next()?;
-    if matches.next().is_some() {
-        return None;
+    let game_id = unique_match(&games, title, |g| g["id"].as_u64())?;
+    let game = games
+        .as_array()?
+        .iter()
+        .find(|g| g["id"].as_u64() == Some(game_id))?;
+    if output.cover.is_none() {
+        output.cover = image(&game["cover"]["image_id"], "cover_big");
     }
-    output.cover = image(&game["cover"]["image_id"], "cover_big");
-    output.banner = image(&game["artworks"][0]["image_id"], "720p")
-        .or_else(|| image(&game["screenshots"][0]["image_id"], "720p"));
-    let game_id = game["id"].as_u64()?;
+    if output.banner.is_none() {
+        output.banner = image(&game["artworks"][0]["image_id"], "720p")
+            .or_else(|| image(&game["screenshots"][0]["image_id"], "720p"));
+    }
     let times = query(
         "game_time_to_beats",
         format!("fields hastily,completely; where game_id = {game_id}; limit 1;"),
@@ -132,71 +241,29 @@ fn igdb(
     Some(())
 }
 
-fn steam(client: &Client, app: u32, credentials: Option<Credentials>, output: &mut Metadata) {
-    let app = app.to_string();
-    if let Some(Credentials {
-        id: user,
-        secret: key,
-    }) = credentials
-    {
-        output.steam_configured = true;
-        let progress = client
-            .get("https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/")
-            .query(&[
-                ("appid", &app),
-                ("key", &key),
-                ("steamid", &user),
-                ("l", &"english".to_owned()),
-            ])
-            .send()
-            .ok()
-            .and_then(json);
-        if let Some(items) = progress
-            .as_ref()
-            .and_then(|v| v["playerstats"]["achievements"].as_array())
-        {
-            output.achievements = items
-                .iter()
-                .filter_map(|item| {
-                    Some(Achievement {
-                        name: item["name"]
-                            .as_str()
-                            .or_else(|| item["apiname"].as_str())?
-                            .into(),
-                        unlocked: item["achieved"].as_u64().map(|v| v == 1),
-                        percent: None,
-                    })
-                })
-                .collect();
-            output.personal = !output.achievements.is_empty();
-            if output.personal {
-                return;
-            }
-        }
-    }
-    let global = client.get("https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/")
-        .query(&[("gameid", &app)]).send().ok().and_then(json);
-    if let Some(items) = global
-        .as_ref()
-        .and_then(|v| v["achievementpercentages"]["achievements"].as_array())
-    {
-        output.achievements = items
-            .iter()
-            .filter_map(|item| {
-                Some(Achievement {
-                    name: item["name"].as_str()?.into(),
-                    unlocked: None,
-                    percent: item["percent"].as_f64(),
-                })
-            })
-            .collect();
-    }
+#[tauri::command]
+pub async fn achievement_catalog(app: u32) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let value = client()?
+            .get("https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/")
+            .query(&[("gameid", app)])
+            .send().ok().and_then(json);
+        let Some(value) = value else { return Ok(Vec::new()); };
+        let Some(items) = value["achievementpercentages"]["achievements"].as_array() else {
+            return Ok(Vec::new());
+        };
+        Ok(items.iter().filter_map(|item| item["name"].as_str())
+            .filter(|name| !name.is_empty() && name.len() <= 256)
+            .map(str::to_owned).collect())
+    })
+    .await
+    .map_err(|_| "Daftar achievement gagal dimuat.")?
 }
 
 #[tauri::command]
 pub async fn game_metadata(title: String, app: Option<u32>) -> Result<Metadata, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (key, steam_credentials, igdb_credentials) = {
+        let (key, igdb_credentials) = {
             let mut sources = SOURCES.lock().unwrap();
             let key = (
                 sources.revision,
@@ -211,18 +278,28 @@ pub async fn game_metadata(title: String, app: Option<u32>) -> Result<Metadata, 
             {
                 return Ok(data.clone());
             }
-            let steam = app.and_then(|_| sources.effective(Provider::Steam));
-            let igdb = sources.effective(Provider::Igdb);
-            (key, steam, igdb)
+            let igdb = if proxy().is_none() {
+                sources.effective(Provider::Igdb)
+            } else {
+                None
+            };
+            (key, igdb)
         };
         let mut result = Metadata::default();
         let client = client()?;
-        if let Some(credentials) = igdb_credentials {
-            result.igdb_configured = true;
-            igdb(&client, &key.1, &credentials, key.0, &mut result);
+        result.steam_app_id = app.or_else(|| steam_app(&client, &key.1));
+        if let Some(id) = result.steam_app_id {
+            steam_art(&client, id, &mut result);
         }
-        if let Some(app) = app {
-            steam(&client, app, steam_credentials, &mut result);
+        result.igdb_configured = proxy().is_some() || igdb_credentials.is_some();
+        if result.igdb_configured {
+            igdb(
+                &client,
+                &key.1,
+                igdb_credentials.as_ref(),
+                key.0,
+                &mut result,
+            );
         }
         let sources = SOURCES.lock().unwrap();
         if key.0 != sources.revision {
@@ -248,21 +325,18 @@ struct Credentials {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
-    Steam,
     Igdb,
 }
 
 impl Provider {
     fn service(self) -> &'static str {
         match self {
-            Self::Steam => "steam-metadata",
             Self::Igdb => "igdb-metadata",
         }
     }
 
     fn environment(self) -> Option<Credentials> {
         let (id, secret) = match self {
-            Self::Steam => ("AETHER_STEAM_ID", "AETHER_STEAM_KEY"),
             Self::Igdb => ("AETHER_IGDB_ID", "AETHER_IGDB_SECRET"),
         };
         Some(Credentials {
@@ -274,7 +348,6 @@ impl Provider {
 
 #[derive(Default)]
 struct Sources {
-    steam: Option<Option<Credentials>>,
     igdb: Option<Option<Credentials>>,
     revision: u64,
 }
@@ -284,7 +357,6 @@ static SOURCES: LazyLock<Mutex<Sources>> = LazyLock::new(|| Mutex::new(Sources::
 impl Sources {
     fn slot(&mut self, provider: Provider) -> &mut Option<Option<Credentials>> {
         match provider {
-            Provider::Steam => &mut self.steam,
             Provider::Igdb => &mut self.igdb,
         }
     }
@@ -330,22 +402,6 @@ fn validate(provider: Provider, credentials: &Credentials) -> Result<(), String>
     }
     let client = client()?;
     match provider {
-        Provider::Steam => {
-            if id.len() != 17 || id.parse::<u64>().is_err() {
-                return Err("Gunakan SteamID64 yang terdiri dari 17 angka.".into());
-            }
-            let result = client
-                .get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/")
-                .query(&[("key", secret), ("steamids", id)])
-                .send()
-                .ok()
-                .and_then(json);
-            if !result.is_some_and(|value| {
-                value["response"]["players"][0]["steamid"].as_str() == Some(id)
-            }) {
-                return Err("Steam tidak dapat memverifikasi akun. Periksa API key, SteamID64, dan koneksi.".into());
-            }
-        }
         Provider::Igdb => {
             let token = request_token(&client, id, secret)
                 .ok_or("Twitch tidak dapat memverifikasi kredensial IGDB. Periksa Client ID, Client Secret, dan koneksi.")?;
@@ -414,7 +470,9 @@ pub async fn metadata_setup(
             "status" => {}
             _ => return Err("Aksi metadata tidak dikenali.".into()),
         }
-        let (source, credentials) = if let Some(saved) = sources.saved(provider) {
+        let (source, credentials) = if proxy().is_some() {
+            ("managed", None)
+        } else if let Some(saved) = sources.saved(provider) {
             ("keyring", Some(saved))
         } else if let Some(env) = provider.environment() {
             ("environment", Some(env))
@@ -429,4 +487,45 @@ pub async fn metadata_setup(
     })
     .await
     .map_err(|_| "Pengaturan metadata gagal diproses.")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn selects_only_a_unique_normalized_title() {
+        let games = json!([
+            {"name": "Phantom Blade Zero", "id": 4115450},
+            {"name": "Phantom Blade Zero Deluxe Edition Upgrade", "id": 5041150}
+        ]);
+        let find = |items, name| unique_match(items, name, |item| item["id"].as_u64());
+        assert_eq!(find(&games, "Phantom Blade Zero™"), Some(4115450));
+        assert_eq!(find(&games, "Blade Zero"), None);
+        let ambiguous = json!([
+            {"name": "Title", "id": 1},
+            {"name": "Title™", "id": 2}
+        ]);
+        assert_eq!(find(&ambiguous, "Title"), None);
+    }
+
+    #[test]
+    fn steam_artwork_uses_only_safe_paths_under_the_selected_app() {
+        let assets = json!({
+            "library_capsule": "471e77854/library_capsule.jpg",
+            "library_hero": "../../../unexpected.jpg",
+            "hero_capsule": "50119189/hero_capsule.jpg"
+        });
+        assert_eq!(
+            steam_art_url(4115450, &assets, &["library_capsule"]).as_deref(),
+            Some("https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4115450/471e77854/library_capsule.jpg")
+        );
+        assert!(steam_art_url(4115450, &assets, &["library_hero"]).is_none());
+        assert!(
+            steam_art_url(4115450, &assets, &["library_hero", "hero_capsule"])
+                .unwrap()
+                .ends_with("/4115450/50119189/hero_capsule.jpg")
+        );
+    }
 }

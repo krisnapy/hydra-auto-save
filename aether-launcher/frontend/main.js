@@ -445,10 +445,7 @@ const view = libraryView(game => {
     const banner = element("div", "", "detail-art");
     card.querySelector(".game-heading").prepend(banner);
     artwork(game, banner, "banner");
-    viewUpdate = gameStats(game, card, () => {
-      artwork(game, banner, "banner");
-      view.refreshArtwork(game);
-    });
+    viewUpdate = gameStats(game, card);
   } else {
     results.replaceChildren();
     viewUpdate = undefined;

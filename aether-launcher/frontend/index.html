@@ -54,7 +54,7 @@
       </section>
       <section id="achievements" class="view" hidden>
         <h1>Achievement</h1>
-        <p>Pilih game untuk melihat achievement Steam.</p>
+        <p>Pilih game untuk melihat milestone dan achievement lokal.</p>
         <div id="achievementGames"></div>
         <button data-page="library">Buka pustaka</button>
       </section>
@@ -83,21 +83,9 @@
       <details id="metadataSettings" class="game" hidden>
         <summary>Achievement dan estimasi tamat</summary>
         <div class="metadata-settings">
-          <form data-provider="steam" autocomplete="off">
-            <h2>Steam</h2>
-            <p>Achievement pribadi memakai Steam Web API key dan SteamID64. Steam perlu mengizinkan akses ke detail game akun.</p>
-            <label>SteamID64<input name="id" inputmode="numeric" maxlength="128" placeholder="17 angka"></label>
-            <label>Steam Web API key<input name="secret" type="password" maxlength="128" autocomplete="new-password"></label>
-            <div class="save-row">
-              <button type="submit">Simpan Steam</button>
-              <button type="button" data-action="test">Tes Steam</button>
-              <button type="button" data-action="clear" hidden>Hapus Steam</button>
-            </div>
-            <p role="status"></p>
-          </form>
           <form data-provider="igdb" autocomplete="off">
             <h2>IGDB</h2>
-            <p>Estimasi tamat memakai Client ID dan Client Secret dari aplikasi Twitch yang memiliki akses IGDB.</p>
+            <p>Aether menggunakan layanan IGDB terkelola jika tersedia. Kredensial pribadi ini opsional.</p>
             <label>Client ID<input name="id" maxlength="128"></label>
             <label>Client Secret<input name="secret" type="password" maxlength="128" autocomplete="new-password"></label>
             <div class="save-row">

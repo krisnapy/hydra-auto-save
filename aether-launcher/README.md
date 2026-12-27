@@ -112,12 +112,10 @@ Setelah tiga detik Aether melepas jendela WebKit jika tray terdeteksi. Jalankan 
 
 ### Metadata game di Linux
 
-Aether memuat artwork Steam dari CDN Steam ketika deteksi menemukan App ID. Ilustrasi bawaan tampil saat aset tidak tersedia. Waktu bermain yang ditampilkan berasal dari sesi yang diluncurkan melalui Aether dan disimpan saat sesi selesai di `$XDG_DATA_HOME/aether-launcher/playtime.json` (atau `~/.local/share/aether-launcher/playtime.json`).
+Aether memuat poster dan hero dari CDN Steam untuk App ID yang terdeteksi. Untuk game standalone tanpa ID, Aether mencari judul di Steam dan hanya memilih kecocokan yang unik. Artwork IGDB atau ilustrasi bawaan tampil jika aset Steam tidak tersedia.
 
-Buka **Pengaturan → Achievement dan estimasi tamat** untuk mengetes dan menyimpan kredensial tanpa restart. Penyimpanan memakai keyring Secret Service melalui paket `libsecret`. Tombol **Hapus** menghapus kredensial penyedia dari keyring.
+Achievement lokal mencakup milestone waktu bermain dan daftar publik dari katalog Steam jika tersedia. Centang achievement game yang sudah diraih. Progres disimpan di perangkat dan tidak disinkronkan dengan Steam. Waktu bermain berasal dari sesi yang diluncurkan melalui Aether dan disimpan saat sesi selesai di `$XDG_DATA_HOME/aether-launcher/playtime.json` (atau `~/.local/share/aether-launcher/playtime.json`).
 
-- **Steam** memakai SteamID64 dan Steam Web API key. Detail game akun harus dapat diakses oleh Steam Web API agar progres pribadi muncul. Jika tidak tersedia, Aether mencoba persentase global.
-- **IGDB** memakai Client ID dan Client Secret dari aplikasi Twitch yang diberi akses IGDB. Saat detail game dibuka, Aether memakai hasil dengan satu kecocokan judul untuk mencari artwork dan estimasi cerita utama serta 100%.
-- Variabel lingkungan dari alpha.12 tetap dibaca jika penyedia belum disimpan di keyring. Pilihan dari menu diprioritaskan.
+Untuk mengaktifkan estimasi bagi semua pengguna, isi variabel repository GitHub Actions `AETHER_IGDB_PROXY_URL` dengan URL dasar HTTPS proxy IGDB yang melayani `POST /v4/games` dan `POST /v4/game_time_to_beats`. Simpan kredensial Twitch hanya di proxy. Build berikutnya akan menghubungi proxy untuk estimasi cerita utama dan 100% tanpa setup di launcher. Pengguna build tanpa proxy masih bisa memakai kredensial IGDB pribadi dari pengaturan dan keyring Secret Service (`libsecret`).
 
 Sumber data [Steam Web API](https://partner.steamgames.com/doc/webapi/ISteamUserStats) dan [IGDB API](https://api-docs.igdb.com/).

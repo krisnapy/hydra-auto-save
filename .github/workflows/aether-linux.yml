@@ -55,6 +55,7 @@ jobs:
 
       - name: Build Linux executable
         env:
+          AETHER_IGDB_PROXY_URL: ${{ vars.AETHER_IGDB_PROXY_URL }}
           HYDRA_ONEDRIVE_CLIENT_ID: ${{ secrets.HYDRA_ONEDRIVE_CLIENT_ID }}
         run: npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build --no-bundle -- --locked
       - name: Build and install pacman package on Arch Linux

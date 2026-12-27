@@ -86,6 +86,7 @@ fn main() {
         launch::install_vcredist,
         launch::sessions,
         metadata::game_metadata,
+        metadata::achievement_catalog,
         metadata::metadata_setup,
         playtime::playtimes
     ]);
