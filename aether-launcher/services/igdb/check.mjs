@@ -16,11 +16,14 @@ try {
   const normalized = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   assert(typeof estimate?.name === "string" && normalized(estimate.name) === normalized(title),
     "The Witcher 3: Wild Hunt missing from the proxy response");
+  const durations = {};
   for (const field of ["main_seconds", "extras_seconds", "completion_seconds"]) {
     assert(Number.isSafeInteger(estimate[field]) && estimate[field] > 0 && estimate[field] <= 36_000_000,
       `Missing or invalid ${field} for The Witcher 3: Wild Hunt`);
+    durations[field] = estimate[field];
   }
   console.log("API.SH estimates: verified for The Witcher 3: Wild Hunt");
+  console.log("The Witcher 3 durations (seconds)", JSON.stringify(durations));
 } catch (error) {
   console.error("API.SH proxy verification failed.", error instanceof assert.AssertionError ? error.message : "");
   process.exitCode = 1;
