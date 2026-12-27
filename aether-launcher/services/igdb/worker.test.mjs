@@ -68,12 +68,13 @@ test("API.SH estimates require one exact title and expose only durations", async
     completionist_hours: 165,
     raw: "must not be returned",
   };
+  let upstreamStatus = 200;
   let items = [{...fixture, name: "The Witcher 3: Blood and Wine", id: 2}, fixture];
   t.mock.method(globalThis, "fetch", async (url, request) => {
     assert.equal(url.origin + url.pathname, "https://api.api.sh/howlongtobeat/v1/search");
     assert.equal(request.headers["x-api-key"], "worker-secret");
     sent.push(url.searchParams.get("q"));
-    return Response.json({items});
+    return Response.json({items}, {status: upstreamStatus});
   });
   const limiter = {limit: async () => ({success: true})};
   const env = {APISH_KEY: "worker-secret", APISH_CLIENT_RATE: limiter, UPSTREAM_RATE: limiter};
@@ -92,4 +93,9 @@ test("API.SH estimates require one exact title and expose only durations", async
   assert.equal(await (await invoke("title=Elden+Ring")).json(), null);
   items = [{...fixture, name: "Game", main_story_hours: 0, main_extra_hours: -1, completionist_hours: null}];
   assert.equal(await (await invoke("title=Game")).json(), null);
+
+  upstreamStatus = 402;
+  const failed = await invoke("title=Other");
+  assert.equal(failed.status, 502);
+  assert.deepEqual(await failed.json(), {error: 502, upstream_status: 402});
 });

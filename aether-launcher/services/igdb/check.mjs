@@ -13,11 +13,17 @@ try {
     redirect: "error",
     signal: AbortSignal.timeout(35000),
   });
-  if (response.status === 404 && response.headers.get("content-type")?.includes("application/json")) {
-    const error = await response.json().catch(() => null);
-    assert(error?.error !== 404, "The configured Worker has no /v1/estimates route. Deploy the current Worker source.");
+  if (!response.ok) {
+    const failure = response.headers.get("content-type")?.includes("application/json")
+      ? await response.json().catch(() => null) : null;
+    if (response.status === 404 && failure?.error === 404) {
+      assert.fail("The configured Worker has no /v1/estimates route. Deploy the current Worker source.");
+    }
+    const status = failure?.upstream_status;
+    const upstream = Number.isInteger(status) && status >= 400 && status <= 599
+      ? ` (upstream API.SH HTTP ${status})` : "";
+    assert.fail(`API.SH proxy returned HTTP ${response.status}${upstream}`);
   }
-  assert(response.ok, `API.SH proxy returned HTTP ${response.status}`);
   const estimate = await response.json();
   const normalized = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   assert(typeof estimate?.name === "string" && normalized(estimate.name) === normalized(title),
